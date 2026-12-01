@@ -2,10 +2,10 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GPX Creator · Junction-first prototype</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#172033;background:#eef1f5}header{padding:12px 20px;background:white;border-bottom:1px solid #dce2ea;display:flex;align-items:center;gap:14px;flex-wrap:wrap}h1{font-size:19px;margin:0}a{color:#2458ae}main{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;padding:12px;align-items:start}.card{background:white;border:1px solid #dce2ea;border-radius:10px;padding:12px;min-width:0}h2{font-size:15px;margin:0 0 9px}p{margin:8px 0}label{display:block;font-weight:600;margin:8px 0 5px}textarea,input,button{font:inherit}textarea,input[type=text]{width:100%;border:1px solid #b9c5d5;border-radius:6px;padding:8px}textarea{height:180px;resize:vertical}button{border:1px solid #c7d2e1;border-radius:6px;padding:8px 10px;background:white;color:#172033;cursor:pointer}button.primary{background:#235bc3;color:white;border-color:#235bc3}button:disabled{opacity:.45;cursor:default}.buttons{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.small{font-size:12px;color:#56647a}.warn{color:#9a3412}.error{color:#b91c1c}#review{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr);gap:12px}#map{height:76vh;min-height:380px}#steps{max-height:65vh;overflow:auto}.step{padding:9px;border-bottom:1px solid #e2e8f0;cursor:pointer}.step b{display:block}.step.ok{border-left:3px solid #047857}.step.fail{border-left:3px solid #b91c1c}.step.wait{color:#64748b}#status{white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;background:#f4f6fa;border-radius:6px}#counts{font-weight:600;margin-bottom:10px}.marker{background:#235bc3;color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;text-align:center;line-height:22px;font-weight:700}.marker.start{background:#475569}@media(max-width:1200px){#review{grid-template-columns:1fr}#map{height:56vh}#steps{max-height:55vh}}@media(max-width:760px){main{grid-template-columns:1fr}#map{height:55vh}}
-</style></head><body><header><h1>Junction-first route builder · v2.0 experimental</h1><a href="./index.html">Back to existing GPX Creator</a></header>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#172033;background:#eef1f5}header{padding:12px 20px;background:white;border-bottom:1px solid #dce2ea;display:flex;align-items:center;gap:14px;flex-wrap:wrap}h1{font-size:19px;margin:0}a{color:#2458ae}main{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;padding:12px;align-items:start}.card{background:white;border:1px solid #dce2ea;border-radius:10px;padding:12px;min-width:0}h2{font-size:15px;margin:0 0 9px}p{margin:8px 0}label{display:block;font-weight:600;margin:8px 0 5px}textarea,input,button{font:inherit}textarea,input[type=text]{width:100%;border:1px solid #b9c5d5;border-radius:6px;padding:8px}textarea{height:180px;resize:vertical}button{border:1px solid #c7d2e1;border-radius:6px;padding:8px 10px;background:white;color:#172033;cursor:pointer}button.primary{background:#235bc3;color:white;border-color:#235bc3}button:disabled{opacity:.45;cursor:default}.buttons{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.small{font-size:12px;color:#56647a}.warn{color:#9a3412}.error{color:#b91c1c}#review{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr);gap:12px}#map{height:76vh;min-height:380px}#steps{max-height:65vh;overflow:auto}.step{padding:9px;border-bottom:1px solid #e2e8f0;cursor:pointer}.step b{display:block}.step.ok{border-left:3px solid #047857}.step.fail{border-left:3px solid #b91c1c}.step.wait{color:#64748b}#status{border-left:4px solid #235bc3;margin:8px 0;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;background:#f4f6fa;border-radius:6px}#counts{font-weight:600;margin-bottom:10px}.marker{background:#235bc3;color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;text-align:center;line-height:22px;font-weight:700}.marker.start{background:#475569}@media(max-width:1200px){#review{grid-template-columns:1fr}#map{height:56vh}#steps{max-height:55vh}}@media(max-width:760px){main{grid-template-columns:1fr}#map{height:55vh}}
+</style></head><body><header><h1>Junction-first route builder · v2.0.1 experimental</h1><a href="./index.html">Back to existing GPX Creator</a></header>
 <main><section class="card"><h2>1. Road network</h2><p class="small">Pan and zoom to cover the entire practice area. Load a regional OpenStreetMap road dataset once, then route locally in this browser. No street lists are sent to the network provider. Map tiles and the selected area still use external services.</p>
-<div class="buttons"><button id="load">Load visible road network</button></div>
+<div id="status" role="status" aria-live="polite">Initialising application…</div><p id="areaSize" class="small">Checking map size…</p><div class="buttons"><button id="load">Load visible road network</button><button id="demo">Test built-in example</button><button id="stopLoad" disabled>Cancel download</button></div>
 <label for="file">Or open an approved OSM / Overpass JSON file</label><input id="file" type="file" accept=".json,application/json">
 <p id="network" class="small">No road network loaded.</p><h2>2. Route instructions</h2><textarea id="input" placeholder="Oak Road > LEFT > Station Road&#10;Station Road > RIGHT > Mill Lane"></textarea>
 <p class="small">One road transition per line. Use LEFT, RIGHT, AHEAD, CONTINUE or U-TURN. Exit-number-only instructions are experimental. First and last roads define approximate ID boundaries.</p>
@@ -13,7 +13,7 @@
 <div class="buttons"><button id="run" class="primary">Build step by step</button><button id="cancel" disabled>Cancel</button><button id="fit">Fit route</button></div>
 <label for="routeName">GPX name</label><input id="routeName" type="text" value="Practice route draft">
 <div class="buttons"><button id="download" disabled>Download draft GPX</button></div>
-<p class="warn small">Prototype only. Mapped geometry, access and some turn restrictions are checked; conditional rules, via-way restrictions, exit counts and actual legal driving conditions are not fully verified. Do not use an unreviewed route for navigation. Use only authorised, non-confidential data.</p><div id="status" role="status">Load a network, paste directions, and select a start.</div></section>
+<p class="warn small">Prototype only. Mapped geometry, access and some turn restrictions are checked; conditional rules, via-way restrictions, exit counts and actual legal driving conditions are not fully verified. Do not use an unreviewed route for navigation. Use only authorised, non-confidential data.</p></section>
 <section id="review"><div class="card"><h2>Road network and route</h2><div id="map"></div></div><div class="card"><h2>Transition review</h2><div id="counts">No route calculated</div><div id="steps"></div></div></section></main>
 <script>
 const JunctionEngine=(()=>{
@@ -155,28 +155,56 @@ const JunctionEngine=(()=>{
  return {parse,graph,seed,next,advance,key,dist,directionOK};
 })();
 const $=id=>document.getElementById(id);
+window.addEventListener('error',e=>{if($('status'))$('status').textContent='Application error: '+(e.message||'Could not load a required resource');});
+if(typeof L==='undefined'){$('status').textContent='Map library failed to load. Reload the page; your network may block unpkg.com.';throw Error('Map library unavailable (unpkg.com).');}
 const map=L.map('map').setView([51.51,-0.57],13);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);
 const line=L.polyline([],{color:'#245bc3',weight:5}).addTo(map),markers=L.layerGroup().addTo(map);
-let network=null,start=null,selected=null,result=null,busy=false,revision=0,loading=false;
+let network=null,start=null,selected=null,result=null,busy=false,revision=0,loading=false,loadController=null;
+function areaInfo(){const b=map.getBounds(),s=b.getSouth(),w=b.getWest(),n=b.getNorth(),e=b.getEast();return {bbox:[s,w,n,e],height:JunctionEngine.dist({lat:s,lon:w},{lat:n,lon:w}),width:JunctionEngine.dist({lat:s,lon:w},{lat:s,lon:e})};}
+function updateArea(){const a=areaInfo();$('areaSize').textContent='Visible area: '+(a.width/1000).toFixed(1)+' × '+(a.height/1000).toFixed(1)+' km. '+(a.width>14000||a.height>14000||a.width*a.height>110000000?'Zoom in before loading.':'Ready to load.');}
+map.on('moveend',updateArea);updateArea();
 function status(t){$('status').textContent=t}
 function clearResult(){result=null;line.setLatLngs([]);markers.clearLayers();$('download').disabled=true;$('steps').replaceChildren();$('counts').textContent='No route calculated';if(start)drawStart()}
 function drawStart(){L.marker([start.lat,start.lon],{icon:L.divIcon({className:'',html:'<div class="marker start">S</div>',iconSize:[26,26]})}).addTo(markers)}
-function setBusy(v){busy=v;for(const id of ['load','file','run','input'])$(id).disabled=v||loading;$('cancel').disabled=!v}
+function setBusy(v){busy=v;for(const id of ['load','file','run','input','demo'])$(id).disabled=v||loading;$('cancel').disabled=!v;$('stopLoad').disabled=!loadController}
 function showNetwork(data){const g=JunctionEngine.graph(data);network=g;clearResult();$('network').textContent=g.wayCount+' drivable ways loaded; '+g.unsupported+' unsupported restriction relations handled conservatively.';status('Network loaded. Select a starting point and build the route.')}
 map.on('click',e=>{if(busy||loading)return;start={lat:e.latlng.lat,lon:e.latlng.lng};$('start').textContent='Start selected: '+start.lat.toFixed(5)+', '+start.lon.toFixed(5);clearResult()});
 $('input').addEventListener('input',clearResult);
 $('file').addEventListener('change',async()=>{if(busy||loading||!$('file').files[0])return;loading=true;setBusy(false);try{const file=$('file').files[0];if(file.size>60*1024*1024)throw Error('File exceeds 60 MB prototype limit.');showNetwork(JSON.parse(await file.text()))}catch(e){status('Could not load dataset: '+e.message)}finally{loading=false;setBusy(false)}});
+$('stopLoad').addEventListener('click',()=>{if(loadController)loadController.abort()});
 $('load').addEventListener('click',async()=>{if(busy||loading)return;
- const b=map.getBounds(),s=b.getSouth(),w=b.getWest(),n=b.getNorth(),e=b.getEast();
- const height=JunctionEngine.dist({lat:s,lon:w},{lat:n,lon:w}),width=JunctionEngine.dist({lat:s,lon:w},{lat:s,lon:e});
- if(width>14000||height>14000||width*height>110000000){status('Zoom in until the visible area is under about 10 × 10 km.');return}
- if(!confirm('Send the visible map bounding box (not your road instructions) to the public Overpass service? Use only if permitted.'))return;
- loading=true;setBusy(false);status('Loading visible public road network…');
- const bbox=[s,w,n,e].map(x=>x.toFixed(6)).join(',');
- const query='[out:json][timeout:45];(way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service)$"]('+bbox+');relation["type"~"^restriction"]('+bbox+'););out body;>;out body qt;';
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
- try{const r=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query),{signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);showNetwork(await r.json())}catch(err){status('Network request failed: '+err.message+'. Try an approved local JSON file instead.')}finally{clearTimeout(timer);loading=false;setBusy(false)}
+ const {bbox,height,width}=areaInfo();
+ if(width>14000||height>14000||width*height>110000000){status('Map area too large. Zoom in until the map-size indicator says Ready to load.');return}
+ if(!confirm('Send the visible map bounding box (not your road instructions) to the public Overpass service? Use only if permitted.')){status('Network download cancelled before sending any request.');return}
+ loading=true;const controller=new AbortController();loadController=controller;setBusy(false);
+ const started=Date.now();let timedOut=false;
+ const timer=setTimeout(()=>{timedOut=true;controller.abort()},65000);
+ const progress=setInterval(()=>status('Waiting for public road-network server… '+Math.floor((Date.now()-started)/1000)+' s. You can cancel the download.'),1000);
+ status('Requesting public road network…');
+ const box=bbox.map(x=>x.toFixed(6)).join(',');
+ const query='[out:json][timeout:45];(way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service)$"]('+box+');relation["type"~"^restriction"]('+box+'););out body;>;out body qt;';
+ try{
+  const r=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query),{signal:controller.signal});
+  if(!r.ok)throw Error('HTTP '+r.status+(r.status===429?' — server rate limit':r.status===504?' — server timeout':''));
+  clearInterval(progress);status('Response received. Reading road-network data…');
+  const data=await r.json();status('Building local road graph…');
+  await new Promise(resolve=>setTimeout(resolve,50));if(controller.signal.aborted)throw Error('Cancelled');
+  showNetwork(data);
+ }catch(err){
+  status(controller.signal.aborted?(timedOut?'Road-network download timed out. Try a smaller area or approved local JSON.':'Download cancelled.'):'Network load failed: '+err.message+'. The service may be unavailable or blocked. Try an approved local JSON file.');
+ }finally{clearTimeout(timer);clearInterval(progress);loadController=null;loading=false;setBusy(false)}
+});
+$('demo').addEventListener('click',()=>{
+ if(busy||loading)return;
+ if($('input').value.trim()&&!confirm('Replace the current instructions with a fictional test network?'))return;
+ const node=(id,lat,lon)=>({type:'node',id,lat,lon});
+ const way=(id,name,nodes)=>({type:'way',id,nodes,tags:{highway:'residential',name}});
+ const data={elements:[node(1,51.5,-.6),node(2,51.501,-.6),node(3,51.502,-.6),node(4,51.501,-.601),node(5,51.502,-.601),node(6,51.503,-.601),way(10,'Demo Alpha',[1,2,3]),way(11,'Demo Beta',[2,4]),way(12,'Demo Beta',[3,5]),way(13,'Demo Gamma',[5,6])]};
+ showNetwork(data);start={lat:51.5,lon:-.6};$('start').textContent='Fictional example start selected.';
+ $('input').value='Demo Alpha > LEFT > Demo Beta\nDemo Beta > RIGHT > Demo Gamma';
+ $('routeName').value='Fictional example';clearResult();map.setView([51.5015,-.6005],15);
+ status('Fictional network loaded locally. Press Build step by step. No real road data was downloaded.');
 });
 function draw(state,edges,done,failed=false){
  markers.clearLayers();if(start)drawStart();$('steps').replaceChildren();const pts=[];
@@ -186,7 +214,7 @@ function draw(state,edges,done,failed=false){
  const title=document.createElement('b');title.textContent=(i+1)+'. '+edge.from+' > '+edge.direction+' > '+edge.to;row.append(title);
  const note=document.createElement('span'),t=state?.turns[i];note.textContent=t?'Mapped connection · '+Math.round(t.angle)+'°'+(t.roundabout?' · roundabout (exit count approximate)':''):failed&&i===done?'No acceptable connection found in loaded data.':'Not processed';row.append(note);$('steps').append(row);
  if(t){const p=network.nodes.get(t.point);const marker=L.marker([p.lat,p.lon],{icon:L.divIcon({className:'',html:'<div class="marker">'+(i+1)+'</div>',iconSize:[26,26]})}).addTo(markers);
- marker.bindPopup(document.createTextNode(title.textContent));row.addEventListener('click',()=>{map.setView([p.lat,p.lon],17);marker.openPopup()})}
+ const popup=document.createElement('div');popup.textContent=title.textContent;marker.bindPopup(popup);row.addEventListener('click',()=>{map.setView([p.lat,p.lon],17);marker.openPopup()})}
  });
  $('counts').textContent=done+' / '+edges.length+' transitions found'+(state?' · '+(state.length/1000).toFixed(2)+' km mapped':'')+(failed?' · stopped':'');
 }
@@ -210,4 +238,5 @@ $('download').addEventListener('click',()=>{if(!result||busy)return;if(!confirm(
  const xml='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Junction-first experimental" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>'+esc(name)+'</name><desc>Experimental draft; review independently</desc><trkseg>'+ids.map(id=>{const n=network.nodes.get(id);return '<trkpt lat="'+n.lat+'" lon="'+n.lon+'"/>'}).join('')+'</trkseg></trk></gpx>';
  const url=URL.createObjectURL(new Blob([xml],{type:'application/gpx+xml'}));const a=document.createElement('a');a.href=url;a.download=(name.toLowerCase().replace(/[^a-z0-9]+/g,'-')||'route')+'.gpx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 });
+status('Application ready. Load a road network, or test the built-in example.');
 </script></body></html>
