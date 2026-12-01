@@ -5,7 +5,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:#f3f5f8;color:#182337}header{background:white;border-bottom:1px solid #dce3ec;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:19px;margin:0}h2{font-size:15px;margin:0 0 8px}p{margin:8px 0}.small{font-size:12px;color:#54647a}a{color:#245bc3}main{padding:12px;display:grid;grid-template-columns:minmax(270px,340px) minmax(0,1fr);gap:12px;align-items:start}.card{background:white;border:1px solid #dce3ec;border-radius:10px;padding:12px;min-width:0}textarea,input,button{font:inherit}textarea,input[type=text]{width:100%;padding:9px;border:1px solid #bac7d8;border-radius:6px}textarea{height:190px;resize:vertical}button{border:1px solid #bfccdb;background:white;border-radius:6px;padding:9px 12px;color:inherit;cursor:pointer;font-weight:600}button.primary{background:#245bc3;color:white;border-color:#245bc3}button:disabled{opacity:.45;cursor:default}button:focus-visible{outline:2px solid #245bc3;outline-offset:2px}.buttons{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}#map{height:clamp(360px,76dvh,1100px);border-radius:7px}#status{background:#f0f5ff;padding:10px;border-left:3px solid #245bc3;border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere;margin:9px 0}#status.warn{background:#fff8ed;border-color:#b45309}#current{font-size:16px;font-weight:650;overflow-wrap:anywhere;margin:10px 0}#list{max-height:35vh;overflow:auto;margin-top:8px}.row{border-bottom:1px solid #e3e8ef;padding:7px 2px;font-size:12px;overflow-wrap:anywhere}.row.done{color:#047857}.row.active{font-weight:700;color:#245bc3}.row.pending{color:#65758a}.dot{height:30px;width:30px;background:#245bc3;border:2px solid white;border-radius:50%;color:white;text-align:center;line-height:26px;font-weight:700;cursor:grab;touch-action:none}.leaflet-dragging .dot{cursor:grabbing}.dot.preview{background:#b45309}.dot.start{background:#475569}.maphead{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}.maphead h2{margin:0}.maplegend{font-size:12px;color:#54647a;margin-top:7px}.warn{color:#8a430b}[hidden]{display:none!important}@media(max-width:760px){main{display:flex;flex-direction:column}.card{width:100%}#map{height:55dvh;min-height:300px}#list{max-height:24vh}}
 </style></head><body>
-<header><h1>GPX Creator · Assisted builder <small style="font-weight:400;color:#64748b">v3.2 pilot</small></h1><a href="./index.html">Previous version</a></header>
+<header><h1>GPX Creator · Assisted builder <small style="font-weight:400;color:#64748b">v3.3 pilot</small></h1><a href="./index.html">Previous version</a></header>
 <main><section class="card"><div id="setup"><h2>1. Paste route instructions</h2><textarea id="input" placeholder="Oak Road > LEFT > Station Road&#10;Station Road > RIGHT > Mill Lane"></textarea><p class="small">One road transition per line. First road = start; last road = finish. No datasets or area settings.</p>
 <label class="small"><input id="permission" type="checkbox"> I am using authorised data with external map, street-search and routing services.</label>
 <div class="buttons"><button id="begin" class="primary">Start route</button></div></div>
@@ -59,6 +59,38 @@ const Assisted=(()=>{
   for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],d=dist(a,b);if(d>0&&d>=left){const t=left/d;out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);return out}if(d>0)out.push(b);left-=d}
   return out;
  }
+ // Detect sustained opposite-direction retracing, including nearby parallel carriageways.
+ function backtracks(path){
+  const samples=[];let travelled=0;
+  for(let i=1;i<path.length;i++){
+   const a=path[i-1],b=path[i],d=dist(a,b);
+   if(d<.1)continue;
+   const n=Math.ceil(d/12),h=bearing(a,b);
+   for(let k=0;k<n;k++){const t=(k+.5)/n;samples.push({p:[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],h,m:travelled+d*t,weight:d/n})}
+   travelled+=d;
+  }
+  if(samples.length>1800)return false;
+  let overlap=0;
+  for(let i=0;i<samples.length;i++){
+   const a=samples[i];
+   if(samples.slice(0,i).some(b=>a.m-b.m>50&&angleDiff(a.h,b.h)>145&&dist(a.p,b.p)<19)){
+    overlap+=a.weight;if(overlap>=28)return true;
+   }else overlap=0;
+  }
+  return false;
+ }
+ function isDetour(path,edge,clicked=null){
+  if(/^U[- ]?TURN$/.test(requested(edge).primary))return false;
+  return backtracks(path)||(clicked&&length(path)>Math.max(350,dist(path[0],clicked)*3.5));
+ }
+ function shortenApproach(segment){
+  if(!segment?.path||!Number.isFinite(segment.tailMetres))return null;
+  const metres=length(segment.path),retreat=Math.min(160,segment.tailMetres-8);
+  if(retreat<12||metres-retreat<5)return null;
+  const path=prefix(segment.path,metres-retreat);
+  if(path.length<2)return null;
+  return {...segment,path,end:path.at(-1),heading:heading(path),metres:length(path),tailMetres:segment.tailMetres-retreat};
+ }
  function evaluate(data,edge,start,priorBearing=null,manual=false,final=false){
   if(data?.code!=='Ok'||!Array.isArray(data.routes)||!data.routes.length)return {error:'No driving route found.'};
   const wanted=requested(edge),results=[];
@@ -105,7 +137,7 @@ const Assisted=(()=>{
      try{
       const path=join(geometry,part);
       if(path.length<2||length(path)>9000)break;
-      match={path,end:path.at(-1),heading:heading(path),metres:length(path),verified:!!verified&&(!wanted.round||circular.length>0)&&(wanted.exit==null||count===wanted.exit)&&!wanted.detail,
+      match={path,end:path.at(-1),heading:heading(path),metres:length(path),tailMetres:length(part),detour:!!isDetour(path,edge),verified:!!verified&&(!wanted.round||circular.length>0)&&(wanted.exit==null||count===wanted.exit)&&!wanted.detail,
        note:(modifier?'Mapped '+modifier:'Direction not reported')+(circular.length?' at roundabout'+(count?' exit '+count:''):'')+(wanted.detail?' · additional junction detail requires review':'')+(!verified?' · manual review needed':'')+
        (manual&&!stay?' · ends shortly after the named turn, not at the clicked point':''),manual};
       results.push(match);entered=true;
@@ -119,7 +151,7 @@ const Assisted=(()=>{
     prior.push(s);
    }
   }
-  results.sort((a,b)=>Number(b.verified)-Number(a.verified)||a.metres-b.metres);
+  results.sort((a,b)=>Number(a.detour)-Number(b.detour)||Number(b.verified)-Number(a.verified)||a.metres-b.metres);
   return results[0]||{error:'No direct connection matching this instruction was found. Choose a point just beyond the correct turn.'};
  }
  // A deliberate map click is a human correction, not another automatic name search.
@@ -129,7 +161,7 @@ const Assisted=(()=>{
   if(!valid(origin)||!valid(target)||dist(start,origin)>(priorBearing==null?30:8)||dist(clicked,target)>35)
    return {error:'The selected point could not be snapped close enough to the driving road.'};
   const strict=evaluate(data,edge,start,priorBearing,true,final);
-  if(!strict.error&&dist(strict.end,target)<2)return strict;
+  if(!strict.error&&!strict.detour&&dist(strict.end,target)<2)return strict;
   const options=[];
   for(const r of data.routes){
    const path=r.geometry?.coordinates;
@@ -147,9 +179,15 @@ const Assisted=(()=>{
    if(uturn)note+='; mapped U-turn present';
    if(headingMismatch)note+='; approach direction differs';
    if(metres>Math.max(300,dist(start,end)*3))note+='; check for a detour';
-   options.push({path,end,heading:heading(path),metres,verified:false,note,manual:true,manualOverride:true});
+   let tailMetres=0;
+   for(const x of steps.slice().reverse()){
+    if(x.maneuver?.type==='arrive')continue;
+    if(!same(x.name,edge.to)||x.maneuver?.modifier==='uturn'||!Array.isArray(x.geometry?.coordinates))break;
+    tailMetres+=length(x.geometry.coordinates);
+   }
+   options.push({path,end,heading:heading(path),metres,tailMetres,detour:!!isDetour(path,edge,target),verified:false,note,manual:true,manualOverride:true});
   }
-  options.sort((a,b)=>a.metres-b.metres);
+  options.sort((a,b)=>Number(a.detour)-Number(b.detour)||a.metres-b.metres);
   return options[0]||{error:'No continuous driving-road geometry to the selected point. Try another point.'};
  }
  function candidates(data,name,start){
@@ -164,7 +202,7 @@ const Assisted=(()=>{
  function track(segments){
   let p=[];for(const s of segments)p=join(p,s.path);return p;
  }
- return {parse,same,valid,dist,bearing,heading,angleDiff,join,length,prefix,evaluate,manualConnection,candidates,track};
+ return {parse,same,valid,dist,bearing,heading,angleDiff,join,length,prefix,evaluate,manualConnection,candidates,track,backtracks,shortenApproach};
 })();
 const $=id=>document.getElementById(id);
 function say(text,warn=false){$('status').textContent=text;$('status').className=warn?'warn':''}
@@ -220,8 +258,10 @@ function draw(){
  $('list').replaceChildren();
  edges.forEach((e,j)=>{const row=document.createElement('div');row.className='row '+(j<i?'done':j===i?'active':'pending');row.textContent=(j<i?'✓ ':j===i?'→ ':'')+(j+1)+'. '+e.from+' > '+e.note+' > '+e.to;if(j<i)row.addEventListener('click',()=>map.setView(ll(segments[j].end),17));$('list').append(row)});
  pins.clearLayers();if(start)pin(start,'S','start',(!editBackup||!segments.length)?changeStart:null,'Start position — drag to move');
- segments.forEach((s,j)=>pin(s.end,j+1,'',editBackup?null:point=>editConfirmed(j,point),'Waypoint '+(j+1)+' — drag to edit'));
- confirmed.setLatLngs(Assisted.track(segments).map(ll));proposed.setLatLngs(preview?preview.path.map(ll):[]);
+ const displayed=segments.slice();
+ if(preview?.previousAdjustment&&displayed.length)displayed[displayed.length-1]=preview.previousAdjustment.segment;
+ displayed.forEach((s,j)=>pin(s.end,j+1,preview?.previousAdjustment&&j===displayed.length-1?'preview':'',editBackup?null:point=>editConfirmed(j,point),'Waypoint '+(j+1)+' — drag to edit'));
+ confirmed.setLatLngs(Assisted.track(displayed).map(ll));proposed.setLatLngs(preview?preview.path.map(ll):[]);
  if(preview)pin(preview.end,i+1,'preview',selectPoint,'Suggested waypoint — drag to adjust');
 }
 function focus(points){if(points.length)map.fitBounds(points.map(ll),{padding:[40,40],maxZoom:17})}
@@ -233,14 +273,32 @@ async function json(url,signal){
  try{const r=await fetch(url,{signal:local.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json()}
  finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
 }
-async function routeTo(point,request,manual){
- const a=at(),b=point,i=segments.length,edge=edges[i],h=heading();
+async function routeTo(point,request,manual,anchor=null){
+ const a=anchor?.end||at(),b=point,i=segments.length,edge=edges[i],h=anchor?anchor.heading:heading();
  const coords=[a,b].map(p=>p.map(n=>n.toFixed(6)).join(',')).join(';');
- const params=new URLSearchParams({steps:'true',geometries:'geojson',overview:'full',alternatives:'false',radiuses:(h==null?'30':'8')+';35'});
+ const params=new URLSearchParams({steps:'true',geometries:'geojson',overview:'full',alternatives:'true',radiuses:(h==null?'30':'8')+';35'});
  if(h!=null&&edge.direction!=='U-TURN')params.set('bearings',Math.round(h)+',65;');
  const data=await json('https://router.project-osrm.org/route/v1/driving/'+coords+'?'+params.toString(),request.signal);
  if(request.rev!==revision)return null;
  return manual?Assisted.manualConnection(data,edge,a,b,h,i===edges.length-1):Assisted.evaluate(data,edge,a,h,false,i===edges.length-1);
+}
+async function tryApproach(point,request,manual,original){
+ if(editBackup||!segments.length||(!original?.error&&!original?.detour))return original;
+ const previous=segments.at(-1),shorter=Assisted.shortenApproach(previous);
+ if(!shorter)return original;
+ say('Checking a position before the previous junction to avoid doubling back…');
+ try{
+  const r=await routeTo(point,request,manual,shorter);
+  if(request.rev!==revision)return null;
+  if(!r||r.error||r.detour||(!manual&&!r.verified))return original;
+  const retreat=previous.metres-shorter.metres;
+  if(!original.error&&r.metres-retreat>=original.metres-15)return original;
+  try{Assisted.track([...segments.slice(0,-1),shorter,r])}catch{return original}
+  return {...r,previousAdjustment:{segment:shorter,retreat},note:r.note+' · proposes moving the previous pin '+Math.round(retreat)+' m earlier'};
+ }catch{return original}
+}
+function previewMessage(r){
+ return r.note+(r.detour?' · Possible doubling back or long detour. Drag the previous pin to correct the approach.':r.previousAdjustment?' · Review both orange pins; accepting also adjusts the previous pin.':'. Review the orange line before accepting.');
 }
 async function suggest(){
  if(!active||!start||segments.length===edges.length)return;
@@ -253,12 +311,14 @@ async function suggest(){
   for(const candidate of options){
    if(req.rev!==revision)return;
    say('Checking the turn into '+edge.to+'…');
-   const r=await routeTo(candidate,req,false);
-   if(r&&!r.error&&(!best||Number(r.verified)>Number(best.verified)||r.verified===best.verified&&r.metres<best.metres))best=r;
-   if(best?.verified)break;
+   let r=await routeTo(candidate,req,false);
+   if(r?.detour)r=await tryApproach(candidate,req,false,r);
+   if(req.rev!==revision)return;
+   if(r&&!r.error&&(!best||Number(r.detour)<Number(best.detour)||r.detour===best.detour&&(Number(r.verified)>Number(best.verified)||r.verified===best.verified&&r.metres<best.metres)))best=r;
+   if(best?.verified&&!best.detour)break;
   }
   if(req.rev!==revision)return;
-  if(best){preview=best;focus(best.path);say(best.note+'. Check the orange section, then accept or click the correct point.',!best.verified)}
+  if(best){preview=best;focus(best.path);say(previewMessage(best),!best.verified||best.detour||!!best.previousAdjustment)}
   else say('No suitable automatic suggestion. Click the map just beyond the correct turn into '+edge.to+'. Previous sections are unchanged.',true);
  }catch(err){if(req.rev===revision)say('Suggestion unavailable: '+err.message+'. Click the map to try a manual connection.',true)}
  finally{if(req.rev===revision){busy=false;controller=null;draw()}}
@@ -277,18 +337,24 @@ async function selectPoint(point){
  if(!start){start=point;draw();suggest();return}
  const req=beginRequest();say('Checking the connection to your selected point…');
  try{
-  const r=await routeTo(point,req,true);if(req.rev!==revision||!r)return;
+  let r=await routeTo(point,req,true);if(req.rev!==revision||!r)return;
+  if(r.detour||r.error)r=await tryApproach(point,req,true,r);
+  if(req.rev!==revision||!r)return;
   if(r.error){say(r.error+' Try another point.',true);return}
-  preview=r;focus(r.path);say(r.note+'. Review the orange line before accepting.',!r.verified);
+  preview=r;focus(r.path);say(previewMessage(r),!r.verified||r.detour||!!r.previousAdjustment);
  }catch(err){if(req.rev===revision)say('Could not route to this point: '+err.message+'. Try again when the service is available.',true)}
  finally{if(req.rev===revision){busy=false;controller=null;draw()}}
 }
 $('accept').addEventListener('click',()=>{
  if(!preview||busy)return;
+ if(preview.detour&&!confirm('This suggestion appears to double back or make a long detour. Only accept if the entire route is correct and permitted. Continue?'))return;
+ if(preview.previousAdjustment&&!confirm('Accept this connection and move the previous waypoint '+Math.round(preview.previousAdjustment.retreat)+' m earlier? Other confirmed sections are unchanged.'))return;
  if(!preview.verified&&!confirm((preview.manualOverride?'Automatic verification failed. Check the full orange line, including the turn, road and any detour. ':'This connection is not fully verified by the routing service. ')+'Accept this connection based on your own map review?'))return;
- const candidate=preview;
- try{Assisted.track([...segments,candidate])}catch(err){return say(err.message+' Choose a point that connects to the previous section.',true)}
- segments.push(candidate);editBackup=null;invalidate();draw();
+ const {previousAdjustment,...candidate}=preview;
+ const updated=segments.slice();
+ if(previousAdjustment)updated[updated.length-1]=previousAdjustment.segment;
+ try{Assisted.track([...updated,candidate])}catch(err){return say(err.message+' Choose a point that connects to the previous section.',true)}
+ segments=[...updated,candidate];editBackup=null;invalidate();draw();
  if(segments.length===edges.length){say('All connections confirmed by you. Check exact ID boundaries and GPX compatibility before exporting.');focus(Assisted.track(segments));return}
  suggest();
 });
