@@ -1448,7 +1448,7 @@
         const lock=document.createElement('label');lock.className='wp-lock';
         const box=document.createElement('input');box.type='checkbox';box.checked=!wp.autoPlace;
         box.disabled=idx===0 || idx===waypoints.length-1;
-        box.addEventListener('change',()=>{wp.autoPlace=!box.checked;if(box.checked)smartMovedIds.delete(wp.id);});
+        box.addEventListener('change',()=>{wp.autoPlace=!box.checked;if(box.checked)smartMovedIds.delete(wp.id);if(routeState==='pending')refreshAll(false);});
         lock.append(box,document.createTextNode(box.disabled?'Start/finish fixed':(smartMovedIds.has(wp.id)?'Optimised · lock position':'Lock position')));
         body.appendChild(lock);
       }
@@ -1547,7 +1547,11 @@
     renderMap(fit);
     renderWaypointList();
     renderGpxPreview();
-    if (routeState === 'pending') return updateRouting(revision, fit, optimise);
+    if (routeState === 'pending') {
+      document.getElementById('smartSummary').textContent=optimise?'Calculating initial route before testing pin placement…':'Checking mapped manoeuvres…';
+      return updateRouting(revision, fit, optimise);
+    }
+    document.getElementById('smartSummary').textContent=routeState==='importing'?'Importing street waypoints…':routeState==='direct'?'Straight-line mode cannot verify turn instructions.':'Add at least two stops to check directions; start and finish remain fixed.';
   }
 
   function canExport() {
