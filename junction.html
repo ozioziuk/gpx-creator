@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GPX Creator · Junction-first prototype</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#172033;background:#eef1f5}header{padding:12px 20px;background:white;border-bottom:1px solid #dce2ea;display:flex;align-items:center;gap:14px;flex-wrap:wrap}h1{font-size:19px;margin:0}a{color:#2458ae}main{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;padding:12px;align-items:start}.card{background:white;border:1px solid #dce2ea;border-radius:10px;padding:12px;min-width:0}h2{font-size:15px;margin:0 0 9px}p{margin:8px 0}label{display:block;font-weight:600;margin:8px 0 5px}textarea,input,button{font:inherit}textarea,input[type=text]{width:100%;border:1px solid #b9c5d5;border-radius:6px;padding:8px}textarea{height:180px;resize:vertical}button{border:1px solid #c7d2e1;border-radius:6px;padding:8px 10px;background:white;color:#172033;cursor:pointer}button.primary{background:#235bc3;color:white;border-color:#235bc3}button:disabled{opacity:.45;cursor:default}.buttons{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.small{font-size:12px;color:#56647a}.warn{color:#9a3412}.error{color:#b91c1c}#review{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr);gap:12px}#map{height:76vh;min-height:380px}#steps{max-height:65vh;overflow:auto}.step{padding:9px;border-bottom:1px solid #e2e8f0;cursor:pointer}.step b{display:block}.step.ok{border-left:3px solid #047857}.step.fail{border-left:3px solid #b91c1c}.step.wait{color:#64748b}#status{white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;background:#f4f6fa;border-radius:6px}#counts{font-weight:600;margin-bottom:10px}.marker{background:#235bc3;color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;text-align:center;line-height:22px;font-weight:700}.marker.start{background:#475569}@media(max-width:1200px){#review{grid-template-columns:1fr}#map{height:56vh}#steps{max-height:55vh}}@media(max-width:760px){main{grid-template-columns:1fr}#map{height:55vh}}
+</style></head><body><header><h1>Junction-first route builder · v2.0 experimental</h1><a href="./index.html">Back to existing GPX Creator</a></header>
+<main><section class="card"><h2>1. Road network</h2><p class="small">Pan and zoom to cover the entire practice area. Load a regional OpenStreetMap road dataset once, then route locally in this browser. No street lists are sent to the network provider. Map tiles and the selected area still use external services.</p>
+<div class="buttons"><button id="load">Load visible road network</button></div>
+<label for="file">Or open an approved OSM / Overpass JSON file</label><input id="file" type="file" accept=".json,application/json">
+<p id="network" class="small">No road network loaded.</p><h2>2. Route instructions</h2><textarea id="input" placeholder="Oak Road > LEFT > Station Road&#10;Station Road > RIGHT > Mill Lane"></textarea>
+<p class="small">One road transition per line. Use LEFT, RIGHT, AHEAD, CONTINUE or U-TURN. Exit-number-only instructions are experimental. First and last roads define approximate ID boundaries.</p>
+<h2>3. Start position</h2><p class="small">Click the map near the first named road to set an approximate start. The nearest mapped node will be used; the initial direction is inferred from the sequence.</p><p id="start" class="small">No start selected.</p>
+<div class="buttons"><button id="run" class="primary">Build step by step</button><button id="cancel" disabled>Cancel</button><button id="fit">Fit route</button></div>
+<label for="routeName">GPX name</label><input id="routeName" type="text" value="Practice route draft">
+<div class="buttons"><button id="download" disabled>Download draft GPX</button></div>
+<p class="warn small">Prototype only. Mapped geometry, access and some turn restrictions are checked; conditional rules, via-way restrictions, exit counts and actual legal driving conditions are not fully verified. Do not use an unreviewed route for navigation. Use only authorised, non-confidential data.</p><div id="status" role="status">Load a network, paste directions, and select a start.</div></section>
+<section id="review"><div class="card"><h2>Road network and route</h2><div id="map"></div></div><div class="card"><h2>Transition review</h2><div id="counts">No route calculated</div><div id="steps"></div></div></section></main>
+<script>
+const JunctionEngine=(()=>{
+ const key=s=>String(s||'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const dist=(a,b)=>Math.hypot((b.lat-a.lat)*111195,(b.lon-a.lon)*111195*Math.cos((a.lat+b.lat)*Math.PI/360));
+ const bearing=(a,b)=>Math.atan2((b.lon-a.lon)*Math.cos((a.lat+b.lat)*Math.PI/360),b.lat-a.lat)*180/Math.PI;
+ const turn=(a,b)=>((b-a+540)%360)-180;
+ const allowedTypes=new Set('motorway motorway_link trunk trunk_link primary primary_link secondary secondary_link tertiary tertiary_link unclassified residential living_street service'.split(' '));
+ function names(t){return [t.name,t.alt_name,t.official_name,t.ref].filter(Boolean).flatMap(s=>s.split(';')).map(key).filter(Boolean)}
+ function parse(raw){
+  const edges=[];const errors=[];
+  for(const [i,line] of String(raw).split(/\r?\n/).entries()){
+   const t=line.trim();if(!t||/^~~~(?:\w+)?$/.test(t)||/^\x60{3}(?:[\w-]+)?$/.test(t))continue;
+   const p=t.split(/>|→/).map(x=>x.trim());
+   if(p.length!==3||p.some(x=>!x)){errors.push('Line '+(i+1)+': use Road > LEFT > Road.');continue}
+   const [from,direction,to]=p;const d=direction.toUpperCase();
+   if(!/^(LEFT|RIGHT|AHEAD|CONTINUE|U-TURN|UNSPECIFIED|ROUNDABOUT EXIT \d+)$/.test(d))errors.push('Line '+(i+1)+': unsupported direction; use simplified input.');
+   if(edges.length&&key(edges.at(-1).to)!==key(from))errors.push('Line '+(i+1)+': broken road sequence.');
+   edges.push({from,direction:d,to});
+  }
+  if(!edges.length)errors.push('Enter at least one transition.');
+  if(edges.length>35)errors.push('Prototype limit: 35 transitions.');
+  return {edges,errors};
+ }
+ function graph(data){
+  if(!Array.isArray(data?.elements)||data.remark)throw Error('Incomplete or invalid OSM JSON response.');
+  const nodes=new Map(),out=new Map(),byName=new Map(),rules=new Map(),blocked=new Set();
+  let unsupported=0,wayCount=0;let eid=0;
+  for(const n of data.elements)if(n.type==='node'&&Number.isFinite(n.lat)&&Number.isFinite(n.lon))nodes.set(n.id,n);
+  const forbidden=v=>['no','private','destination','customers','delivery','agricultural','forestry','permit'].includes(v);
+  for(const r of data.elements){
+   if(r.type!=='relation'||!String(r.tags?.type||'').startsWith('restriction'))continue;
+   const t=r.tags||{},members=r.members||[],from=members.filter(m=>m.role==='from'&&m.type==='way'),to=members.filter(m=>m.role==='to'&&m.type==='way'),via=members.filter(m=>m.role==='via');
+   if(t.type!=='restriction'&&!['restriction:motorcar','restriction:motor_vehicle','restriction:vehicle'].includes(t.type))continue;
+   if((t.except||'').split(';').some(x=>['motorcar','motor_vehicle','vehicle'].includes(x.trim())))continue;
+   const restriction=t['restriction:motorcar']||t['restriction:motor_vehicle']||t['restriction:vehicle']||t.restriction||'';
+   if(via.length!==1||via[0].type!=='node'||!from.length||!to.length||!/^(no_|only_)/.test(restriction)||Object.keys(t).some(k=>k.includes(':conditional'))){
+    unsupported++;from.forEach(m=>blocked.add(m.ref));continue;
+   }
+   for(const f of from){const k=via[0].ref+':'+f.ref;if(!rules.has(k))rules.set(k,[]);rules.get(k).push({type:restriction,to:new Set(to.map(m=>m.ref))})}
+  }
+  function add(w,a,b,t){
+   const na=nodes.get(a),nb=nodes.get(b);if(!na||!nb||a===b)return;
+   const length=dist(na,nb);if(length<0.05)return;
+   const e={id:++eid,way:w.id,a,b,length,bearing:bearing(na,nb),names:names(t),circle:t.junction==='roundabout'||t.junction==='circular',link:t.highway.endsWith('_link')};
+   if(!out.has(a))out.set(a,[]);out.get(a).push(e);
+   for(const n of e.names){if(!byName.has(n))byName.set(n,[]);byName.get(n).push(e)}
+  }
+  for(const w of data.elements){
+   if(w.type!=='way'||!Array.isArray(w.nodes)||blocked.has(w.id))continue;
+   const t=w.tags||{};if(!allowedTypes.has(t.highway)||t.area==='yes'||forbidden(t.motorcar??t.motor_vehicle??t.vehicle??t.access))continue;
+   if(Object.keys(t).some(k=>/^(access|vehicle|motor_vehicle|motorcar|oneway)(:.*)?:conditional$/.test(k)))continue;
+   const o=t['oneway:motorcar']||t['oneway:motor_vehicle']||t.oneway;
+   if(o&&!['yes','1','true','no','0','false','-1'].includes(o))continue;
+   const fwd=o!=='-1',rev=o==='-1'||['no','0','false'].includes(o)||(!o&&t.junction!=='roundabout'&&t.highway!=='motorway');
+   wayCount++;
+   for(let i=1;i<w.nodes.length;i++){if(fwd)add(w,w.nodes[i-1],w.nodes[i],t);if(rev)add(w,w.nodes[i],w.nodes[i-1],t)}
+  }
+  function legal(a,b,allowReverse=false){
+   if(!a||a.b!==b.a)return false;
+   if(!allowReverse&&a.a===b.b)return false;
+   const n=nodes.get(a.b),t=n?.tags||{};
+   if(t.barrier&&!['no','entrance','cattle_grid'].includes(t.barrier)&&!['yes','permissive'].includes(t.motorcar??t.motor_vehicle??t.access))return false;
+   if(forbidden(t.motorcar??t.motor_vehicle??t.vehicle??t.access))return false;
+   for(const r of rules.get(a.b+':'+a.way)||[]){
+    if(r.type.startsWith('only_')&&!r.to.has(b.way))return false;
+    if(r.type.startsWith('no_')&&r.to.has(b.way)){
+     if(r.type==='no_u_turn'&&a.way===b.way&&a.a!==b.b)continue;
+     if(r.type==='no_straight_on'&&a.way===b.way&&a.a===b.b)continue;
+     return false;
+    }
+   }
+   return true;
+  }
+  if(!wayCount)throw Error('No supported drivable roads found in this dataset.');
+  return {nodes,out,byName,legal,unsupported,wayCount};
+ }
+ const matches=(e,name)=>e.names.includes(key(name));
+ function directionOK(d,angle,circle,exitNo){
+  if(d==='LEFT')return angle<=-25&&angle>=-155;
+  if(d==='RIGHT')return angle>=25&&angle<=155;
+  if(d==='AHEAD'||d==='CONTINUE')return Math.abs(angle)<50;
+  if(d==='U-TURN')return Math.abs(angle)>=155;
+  if(d.startsWith('ROUNDABOUT EXIT '))return circle&&exitNo===Number(d.split(' ').at(-1));
+  return false;
+ }
+ function seed(g,road,point){
+  const edges=g.byName.get(key(road))||[];
+  if(!edges.length)throw Error('Start road is not in the loaded network.');
+  let best=null,nearest=Infinity;
+  for(const e of edges)for(const id of [e.a,e.b]){const d=dist(g.nodes.get(id),point);if(d<nearest){nearest=d;best=id}}
+  if(nearest>150)throw Error('Start pin is '+Math.round(nearest)+' m from the nearest mapped node on the first road. Choose a closer point or load more map data.');
+  const seeds=(g.out.get(best)||[]).filter(e=>matches(e,road)&&!e.circle).map(e=>({last:e,path:[e],length:e.length,turns:[],start:best}));
+  if(!seeds.length)throw Error('No usable driving direction from the selected start node.');
+  return {seeds,nearest};
+ }
+ function advance(g,state,instruction,limit=6000){
+  const {from,to,direction:d}=instruction;
+  if(d==='UNSPECIFIED')return [];
+  if(key(from)===key(to)&&d!=='U-TURN')return [];
+  if(!matches(state.last,from))return [];
+  const queue=[{last:state.last,extra:[],length:0,circle:false,entry:null,exits:0,roundNodes:0}];
+  const visited=new Map(),results=[];let expanded=0;
+  while(queue.length&&expanded++<4500){
+   queue.sort((a,b)=>b.length-a.length);
+   const q=queue.pop();
+   if(q.length>limit)continue;
+   const signature=q.last.id+':'+(q.circle?Math.round(q.entry/10)+':'+q.exits:'plain');
+   if((visited.get(signature)??Infinity)<=q.length)continue;visited.set(signature,q.length);
+   const outs=(g.out.get(q.last.b)||[]).filter(e=>g.legal(q.last,e,d==='U-TURN'&&matches(e,to)));
+   const exitsHere=q.circle&&outs.some(e=>!e.circle)?1:0;
+   for(const e of outs){
+    const angle=turn(q.circle?q.entry:q.last.bearing,e.bearing);
+    // On a roundabout, exit numbers count mapped exit nodes. The real exit count may differ.
+    const exitNo=q.circle?q.exits+exitsHere:0;
+    if(!e.circle&&matches(e,to)&&directionOK(d,angle,q.circle,exitNo)){
+     const extra=[...q.extra,e];const path=[...state.path,...extra];
+     results.push({last:e,path,length:state.length+q.length+e.length,start:state.start,turns:[...state.turns,{from,to,direction:d,node:e.a,angle,roundabout:q.circle,exitNo,point:e.b}]});
+    }
+    // Continue on the current named road only; unnamed ordinary shortcuts are not allowed.
+    if(!q.circle&&!e.circle&&matches(e,from)&&q.last.a!==e.b){
+     queue.push({...q,last:e,extra:[...q.extra,e],length:q.length+e.length});
+    }else if(e.circle&&q.last.a!==e.b&&q.roundNodes<100){
+     queue.push({last:e,extra:[...q.extra,e],length:q.length+e.length,circle:true,entry:q.circle?q.entry:q.last.bearing,exits:q.circle?q.exits+exitsHere:0,roundNodes:q.roundNodes+1});
+    }
+   }
+  }
+  results.sort((a,b)=>a.length-b.length);
+  const unique=new Map();
+  for(const s of results){const k=s.last.id;if(!unique.has(k))unique.set(k,s);if(unique.size>=12)break}
+  return [...unique.values()];
+ }
+ function next(g,states,instruction){
+  const all=states.flatMap(s=>advance(g,s,instruction)).sort((a,b)=>a.length-b.length);
+  const best=new Map();
+  for(const s of all){if(!best.has(s.last.id))best.set(s.last.id,s);if(best.size>=10)break}
+  return [...best.values()];
+ }
+ return {parse,graph,seed,next,advance,key,dist,directionOK};
+})();
+const $=id=>document.getElementById(id);
+const map=L.map('map').setView([51.51,-0.57],13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);
+const line=L.polyline([],{color:'#245bc3',weight:5}).addTo(map),markers=L.layerGroup().addTo(map);
+let network=null,start=null,selected=null,result=null,busy=false,revision=0,loading=false;
+function status(t){$('status').textContent=t}
+function clearResult(){result=null;line.setLatLngs([]);markers.clearLayers();$('download').disabled=true;$('steps').replaceChildren();$('counts').textContent='No route calculated';if(start)drawStart()}
+function drawStart(){L.marker([start.lat,start.lon],{icon:L.divIcon({className:'',html:'<div class="marker start">S</div>',iconSize:[26,26]})}).addTo(markers)}
+function setBusy(v){busy=v;for(const id of ['load','file','run','input'])$(id).disabled=v||loading;$('cancel').disabled=!v}
+function showNetwork(data){const g=JunctionEngine.graph(data);network=g;clearResult();$('network').textContent=g.wayCount+' drivable ways loaded; '+g.unsupported+' unsupported restriction relations handled conservatively.';status('Network loaded. Select a starting point and build the route.')}
+map.on('click',e=>{if(busy||loading)return;start={lat:e.latlng.lat,lon:e.latlng.lng};$('start').textContent='Start selected: '+start.lat.toFixed(5)+', '+start.lon.toFixed(5);clearResult()});
+$('input').addEventListener('input',clearResult);
+$('file').addEventListener('change',async()=>{if(busy||loading||!$('file').files[0])return;loading=true;setBusy(false);try{const file=$('file').files[0];if(file.size>60*1024*1024)throw Error('File exceeds 60 MB prototype limit.');showNetwork(JSON.parse(await file.text()))}catch(e){status('Could not load dataset: '+e.message)}finally{loading=false;setBusy(false)}});
+$('load').addEventListener('click',async()=>{if(busy||loading)return;
+ const b=map.getBounds(),s=b.getSouth(),w=b.getWest(),n=b.getNorth(),e=b.getEast();
+ const height=JunctionEngine.dist({lat:s,lon:w},{lat:n,lon:w}),width=JunctionEngine.dist({lat:s,lon:w},{lat:s,lon:e});
+ if(width>14000||height>14000||width*height>110000000){status('Zoom in until the visible area is under about 10 × 10 km.');return}
+ if(!confirm('Send the visible map bounding box (not your road instructions) to the public Overpass service? Use only if permitted.'))return;
+ loading=true;setBusy(false);status('Loading visible public road network…');
+ const bbox=[s,w,n,e].map(x=>x.toFixed(6)).join(',');
+ const query='[out:json][timeout:45];(way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service)$"]('+bbox+');relation["type"~"^restriction"]('+bbox+'););out body;>;out body qt;';
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
+ try{const r=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query),{signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);showNetwork(await r.json())}catch(err){status('Network request failed: '+err.message+'. Try an approved local JSON file instead.')}finally{clearTimeout(timer);loading=false;setBusy(false)}
+});
+function draw(state,edges,done,failed=false){
+ markers.clearLayers();if(start)drawStart();$('steps').replaceChildren();const pts=[];
+ if(state){const path=state.path;if(path.length){const first=network.nodes.get(path[0].a);pts.push([first.lat,first.lon]);for(const e of path){const n=network.nodes.get(e.b);pts.push([n.lat,n.lon])}}}
+ line.setLatLngs(pts);
+ edges.forEach((edge,i)=>{const row=document.createElement('div');row.className='step '+(i<done?'ok':failed&&i===done?'fail':'wait');
+ const title=document.createElement('b');title.textContent=(i+1)+'. '+edge.from+' > '+edge.direction+' > '+edge.to;row.append(title);
+ const note=document.createElement('span'),t=state?.turns[i];note.textContent=t?'Mapped connection · '+Math.round(t.angle)+'°'+(t.roundabout?' · roundabout (exit count approximate)':''):failed&&i===done?'No acceptable connection found in loaded data.':'Not processed';row.append(note);$('steps').append(row);
+ if(t){const p=network.nodes.get(t.point);const marker=L.marker([p.lat,p.lon],{icon:L.divIcon({className:'',html:'<div class="marker">'+(i+1)+'</div>',iconSize:[26,26]})}).addTo(markers);
+ marker.bindPopup(document.createTextNode(title.textContent));row.addEventListener('click',()=>{map.setView([p.lat,p.lon],17);marker.openPopup()})}
+ });
+ $('counts').textContent=done+' / '+edges.length+' transitions found'+(state?' · '+(state.length/1000).toFixed(2)+' km mapped':'')+(failed?' · stopped':'');
+}
+$('run').addEventListener('click',async()=>{if(busy||loading)return;if(!network)return status('Load a road network first.');if(!start)return status('Click the map to set the start point.');
+ const parsed=JunctionEngine.parse($('input').value);if(parsed.errors.length)return status(parsed.errors.join('\n'));
+ clearResult();const rev=++revision;setBusy(true);const edges=parsed.edges;
+ try{let {seeds,nearest}=JunctionEngine.seed(network,edges[0].from,start),states=seeds,best=null,done=0;
+ for(let i=0;i<edges.length;i++){if(rev!==revision)return;status('Following transition '+(i+1)+' of '+edges.length+'…');await new Promise(r=>setTimeout(r,30));if(rev!==revision)return;
+ const candidates=JunctionEngine.next(network,states,edges[i]);
+ if(!candidates.length){draw(best,edges,done,true);status('Stopped at transition '+(i+1)+'. No acceptable connected turn was found. Check source direction, map coverage, road name or starting position. No unrelated road has been inserted.');return}
+ states=candidates;best=states[0];done++;draw(best,edges,done);
+ }
+ result=best;$('download').disabled=false;status('All transitions found in the loaded graph. '+Math.round(nearest)+' m start-node offset. Review exact start/end and real-world restrictions; this is a draft, not a verified driving route.');
+ }catch(e){status('Build failed: '+e.message)}finally{if(rev===revision)setBusy(false)}
+});
+$('cancel').addEventListener('click',()=>{revision++;result=null;$('download').disabled=true;setBusy(false);status('Cancelled. Partial route retained for review.')});
+$('fit').addEventListener('click',()=>{if(line.getLatLngs().length)map.fitBounds(line.getBounds(),{padding:[30,30]})});
+$('download').addEventListener('click',()=>{if(!result||busy)return;if(!confirm('Export this experimental mapped route as a draft GPX? Exact boundaries and driving legality require independent review.'))return;
+ const name=$('routeName').value.trim()||'Practice route draft',esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+ const ids=[result.path[0].a,...result.path.map(e=>e.b)];
+ const xml='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Junction-first experimental" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>'+esc(name)+'</name><desc>Experimental draft; review independently</desc><trkseg>'+ids.map(id=>{const n=network.nodes.get(id);return '<trkpt lat="'+n.lat+'" lon="'+n.lon+'"/>'}).join('')+'</trkseg></trk></gpx>';
+ const url=URL.createObjectURL(new Blob([xml],{type:'application/gpx+xml'}));const a=document.createElement('a');a.href=url;a.download=(name.toLowerCase().replace(/[^a-z0-9]+/g,'-')||'route')+'.gpx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+});
+</script></body></html>
