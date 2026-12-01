@@ -5,17 +5,20 @@
 <style>
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:#f3f5f8;color:#182337}header{background:white;border-bottom:1px solid #dce3ec;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:19px;margin:0}h2{font-size:15px;margin:0 0 8px}p{margin:8px 0}.small{font-size:12px;color:#54647a}a{color:#245bc3}main{padding:12px;display:grid;grid-template-columns:minmax(270px,340px) minmax(0,1fr);gap:12px;align-items:start}.card{background:white;border:1px solid #dce3ec;border-radius:10px;padding:12px;min-width:0}textarea,input,button{font:inherit}textarea,input[type=text]{width:100%;padding:9px;border:1px solid #bac7d8;border-radius:6px}textarea{height:190px;resize:vertical}button{border:1px solid #bfccdb;background:white;border-radius:6px;padding:9px 12px;color:inherit;cursor:pointer;font-weight:600}button.primary{background:#245bc3;color:white;border-color:#245bc3}button:disabled{opacity:.45;cursor:default}button:focus-visible{outline:2px solid #245bc3;outline-offset:2px}.buttons{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}#map{height:clamp(360px,76dvh,1100px);border-radius:7px}#status{background:#f0f5ff;padding:10px;border-left:3px solid #245bc3;border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere;margin:9px 0}#status.warn{background:#fff8ed;border-color:#b45309}#current{font-size:16px;font-weight:650;overflow-wrap:anywhere;margin:10px 0}#list{max-height:35vh;overflow:auto;margin-top:8px}.row{border-bottom:1px solid #e3e8ef;padding:7px 2px;font-size:12px;overflow-wrap:anywhere}.row.done{color:#047857}.row.active{font-weight:700;color:#245bc3}.row.pending{color:#65758a}.dot{height:30px;width:30px;background:#245bc3;border:2px solid white;border-radius:50%;color:white;text-align:center;line-height:26px;font-weight:700;cursor:grab;touch-action:none}.leaflet-dragging .dot{cursor:grabbing}.dot.preview{background:#b45309}.dot.start{background:#475569}.maphead{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}.maphead h2{margin:0}.maplegend{font-size:12px;color:#54647a;margin-top:7px}.warn{color:#8a430b}[hidden]{display:none!important}@media(max-width:760px){main{display:flex;flex-direction:column}.card{width:100%}#map{height:55dvh;min-height:300px}#list{max-height:24vh}}
 </style></head><body>
-<header><h1>GPX Creator · Assisted builder <small style="font-weight:400;color:#64748b">v3.3 pilot</small></h1><a href="./index.html">Previous version</a></header>
+<header><h1>GPX Creator · Assisted builder <small style="font-weight:400;color:#64748b">v3.4 pilot</small></h1><a href="./index.html">Previous version</a></header>
 <main><section class="card"><div id="setup"><h2>1. Paste route instructions</h2><textarea id="input" placeholder="Oak Road > LEFT > Station Road&#10;Station Road > RIGHT > Mill Lane"></textarea><p class="small">One road transition per line. First road = start; last road = finish. No datasets or area settings.</p>
+<label for="engine" class="small">Routing engine</label>
+<select id="engine" style="width:100%;padding:8px;margin:4px 0 8px"><option value="osrm">OSRM (existing)</option><option value="gh">GraphHopper (experimental)</option></select>
+<div id="ghSetup" hidden><label for="ghKey" class="small">GraphHopper API key</label><input id="ghKey" type="password" autocomplete="off" spellcheck="false" style="width:100%;padding:8px" placeholder="Paste your own API key"><p class="small"><a href="https://graphhopper.com/dashboard/" target="_blank" rel="noopener noreferrer">Get an API key</a>. Used only for this page session and sent directly to GraphHopper. Free plan: non-commercial use only. Check licence and approval for workplace use.</p></div>
 <label class="small"><input id="permission" type="checkbox"> I am using authorised data with external map, street-search and routing services.</label>
 <div class="buttons"><button id="begin" class="primary">Start route</button></div></div>
-<div id="working" hidden><h2>2. Build the route</h2><div id="progress">0 / 0 confirmed</div><div id="current"></div>
+<div id="working" hidden><h2>2. Build the route</h2><p id="engineLabel" class="small"></p><div id="progress">0 / 0 confirmed</div><div id="current"></div>
 <div class="buttons"><button id="accept" class="primary" disabled>Accept &amp; next</button><button id="undo" disabled>Undo last</button><button id="suggest" disabled>Suggest again</button><button id="removeStart" hidden>Remove start</button><button id="cancelEdit" hidden>Cancel edit</button></div>
 <p class="small">Drag the S pin to move the start, or drag any numbered pin to adjust that connection. Click the road to suggest the next section. Editing an accepted pin reopens that section and later ones; earlier blue sections stay unchanged.</p>
 <div id="list"></div><div class="buttons"><button id="reset">Start over</button></div>
 <div id="exportBox" hidden><h2>3. Download</h2><label for="routeName" class="small">File name</label><input id="routeName" type="text" value="Practice route"><div class="buttons"><button id="download" class="primary">Download GPX</button></div></div></div>
-<div id="status" role="status" aria-live="polite">Initialising map…</div><p class="small">Occasional practice only. Suggestions use public Photon and OSRM services; street names and coordinates are sent to them. No routes are saved or uploaded to GitHub by this page. Check exact start, finish and all manoeuvres before use.</p></section>
-<section class="card"><div class="maphead"><h2>Route map</h2><button id="fit">Fit route</button></div><div id="map"></div><div class="maplegend">Blue = confirmed journey · Orange = suggested section · S = start · Drag pins to adjust</div></section></main>
+<div id="status" role="status" aria-live="polite">Initialising map…</div><p class="small">Occasional practice only. Street suggestions use Photon; road coordinates are sent to the selected routing service (OSRM or GraphHopper). No routes are saved or uploaded to GitHub by this page. Check exact start, finish and all manoeuvres before use.</p></section>
+<section class="card"><div class="maphead"><h2>Route map</h2><button id="fit">Fit route</button></div><div id="map"></div><div class="maplegend">Blue = confirmed journey · Orange = suggested section · S = start · Drag pins to adjust · <a href="https://www.graphhopper.com/" target="_blank" rel="noopener noreferrer">GraphHopper routing</a> when selected</div></section></main>
 <script>
 const Assisted=(()=>{
  const key=s=>String(s||'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -190,6 +193,50 @@ const Assisted=(()=>{
   options.sort((a,b)=>Number(a.detour)-Number(b.detour)||a.metres-b.metres);
   return options[0]||{error:'No continuous driving-road geometry to the selected point. Try another point.'};
  }
+ // Convert GraphHopper's indexed route geometry into the common section model.
+ // Use actual street-name path details, not the destination name in a roundabout instruction.
+ function adaptGraphHopper(data){
+  const path=data?.paths?.[0],points=path?.points?.coordinates,snaps=path?.snapped_waypoints?.coordinates;
+  if(!Array.isArray(points)||points.length<2||!points.every(valid)||!Array.isArray(snaps)||snaps.length!==2||!snaps.every(valid))return {code:'NoRoute'};
+  const last=points.length-1;
+  const ins=(path.instructions||[]).filter(x=>Array.isArray(x.interval)&&Number.isInteger(x.interval[0])&&Number.isInteger(x.interval[1])&&x.interval[0]>=0&&x.interval[1]<=last&&x.interval[0]<x.interval[1]);
+  const detail=(name)=>Array.isArray(path.details?.[name])?path.details[name].filter(x=>Array.isArray(x)&&Number.isInteger(x[0])&&Number.isInteger(x[1])&&x[0]>=0&&x[1]<=last&&x[0]<x[1]):[];
+  const names=detail('street_name'),circles=detail('roundabout');
+  const cuts=[...new Set([0,last,...ins.flatMap(x=>x.interval),...names.flatMap(x=>x.slice(0,2)),...circles.flatMap(x=>x.slice(0,2))])].sort((a,b)=>a-b);
+  const steps=[];
+  const signed=(a,b)=>((b-a+540)%360)-180;
+  const modifier=angle=>Math.abs(angle)>=155?'uturn':angle>25?'right':angle< -25?'left':'straight';
+  const incoming=i=>i>0?bearing(points[i-1],points[i]):null;
+  const outgoing=i=>i<last?bearing(points[i],points[i+1]):null;
+  const signMap={'-98':'uturn','-8':'uturn','8':'uturn','-7':'slight left','-3':'sharp left','-2':'left','-1':'slight left','0':'straight','1':'slight right','2':'right','3':'sharp right','7':'slight right'};
+  for(let j=0;j<cuts.length-1;j++){
+   const a=cuts[j],b=cuts[j+1],p=points.slice(a,b+1);
+   const inst=ins.find(x=>x.interval[0]===a);
+   const containing=ins.find(x=>x.interval[0]<=a&&x.interval[1]>a);
+   const named=names.find(x=>x[0]<=a&&x[1]>a);
+   const circ=circles.find(x=>x[0]<=a&&x[1]>a&&x[2]===true);
+   const previousCircle=circles.find(x=>x[1]===a&&x[2]===true);
+   let name=String(named?.[2]??(containing?.sign===6?'':containing?.street_name??''));
+   let type=a===0?'depart':inst?'turn':'new name';
+   let mod=a===0?'straight':inst?signMap[String(inst.sign)]:(incoming(a)!=null&&outgoing(a)!=null?modifier(signed(incoming(a),outgoing(a))):undefined);
+   let exit;
+   if(circ){
+    type='roundabout';name='';
+    const round=ins.find(x=>x.sign===6&&x.interval[0]<=circ[0]&&x.interval[1]>=circ[1]);
+    const entry=incoming(circ[0]),leave=outgoing(circ[1]);
+    mod=entry!=null&&leave!=null?modifier(signed(entry,leave)):undefined;
+    exit=Number.isInteger(round?.exit_number)?round.exit_number:undefined;
+   }else if(previousCircle){
+    type='exit roundabout';
+   }else if(inst?.sign===6){
+    // No roundabout detail: do not pretend the exit road begins at the circle entrance.
+    type='roundabout';name='';mod=undefined;exit=inst.exit_number;
+   }
+   steps.push({name,distance:length(p),geometry:{coordinates:p},maneuver:{type,modifier:mod,bearing_after:outgoing(a),location:points[a],exit}});
+  }
+  steps.push({name:'',distance:0,geometry:{coordinates:[points[last]]},maneuver:{type:'arrive'}});
+  return {code:'Ok',waypoints:snaps.map(location=>({location})),routes:[{geometry:{coordinates:points},legs:[{steps}]}]};
+ }
  function candidates(data,name,start){
   const pts=[];
   for(const f of data?.features||[]){
@@ -202,7 +249,7 @@ const Assisted=(()=>{
  function track(segments){
   let p=[];for(const s of segments)p=join(p,s.path);return p;
  }
- return {parse,same,valid,dist,bearing,heading,angleDiff,join,length,prefix,evaluate,manualConnection,candidates,track,backtracks,shortenApproach};
+ return {parse,same,valid,dist,bearing,heading,angleDiff,join,length,prefix,evaluate,manualConnection,candidates,track,backtracks,shortenApproach,adaptGraphHopper};
 })();
 const $=id=>document.getElementById(id);
 function say(text,warn=false){$('status').textContent=text;$('status').className=warn?'warn':''}
@@ -212,7 +259,7 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy
 const confirmed=L.polyline([],{color:'#245bc3',weight:6}).addTo(map);
 const proposed=L.polyline([],{color:'#b45309',weight:6,dashArray:'9 7'}).addTo(map);
 const pins=L.layerGroup().addTo(map);
-let edges=[],segments=[],start=null,preview=null,active=false,controller=null,revision=0,busy=false,editBackup=null;
+let edges=[],segments=[],start=null,preview=null,active=false,controller=null,revision=0,busy=false,editBackup=null,routingEngine='osrm',graphKey='';
 const ll=p=>[p[1],p[0]],pos=e=>[e.latlng.lng,e.latlng.lat],at=()=>segments.at(-1)?.end||start,heading=()=>segments.at(-1)?.heading??null;
 function invalidate(){revision++;controller?.abort();controller=null;busy=false;preview=null}
 function pin(p,text,type,onMove,label){
@@ -275,6 +322,19 @@ async function json(url,signal){
 }
 async function routeTo(point,request,manual,anchor=null){
  const a=anchor?.end||at(),b=point,i=segments.length,edge=edges[i],h=anchor?anchor.heading:heading();
+ if(routingEngine==='gh'){
+  const params=new URLSearchParams({profile:'car',points_encoded:'false',instructions:'true',locale:'en',key:graphKey});
+  for(const p of [a,b])params.append('point',p[1].toFixed(6)+','+p[0].toFixed(6));
+  params.append('details','street_name');params.append('details','roundabout');
+  // No forced heading: free hosted routing does not support flexible mode.
+  // The existing evaluator still checks continuity and prior approach direction.
+  const raw=await json('https://graphhopper.com/api/1/route?'+params.toString(),request.signal);
+  if(request.rev!==revision)return null;
+  const data=Assisted.adaptGraphHopper(raw);
+  const r=manual?Assisted.manualConnection(data,edge,a,b,h,i===edges.length-1):Assisted.evaluate(data,edge,a,h,false,i===edges.length-1);
+  if(!r.error)r.note='GraphHopper: '+r.note;
+  return r;
+ }
  const coords=[a,b].map(p=>p.map(n=>n.toFixed(6)).join(',')).join(';');
  const params=new URLSearchParams({steps:'true',geometries:'geojson',overview:'full',alternatives:'true',radiuses:(h==null?'30':'8')+';35'});
  if(h!=null&&edge.direction!=='U-TURN')params.set('bearings',Math.round(h)+',65;');
@@ -323,10 +383,14 @@ async function suggest(){
  }catch(err){if(req.rev===revision)say('Suggestion unavailable: '+err.message+'. Click the map to try a manual connection.',true)}
  finally{if(req.rev===revision){busy=false;controller=null;draw()}}
 }
+$('engine').addEventListener('change',()=>{$('ghSetup').hidden=$('engine').value!=='gh';});
 $('begin').addEventListener('click',()=>{
  const parsed=Assisted.parse($('input').value);
  if(parsed.errors.length)return say(parsed.errors.join('\n'),true);
  if(!$('permission').checked)return say('Confirm that the route is authorised for external processing first.',true);
+ const selected=$('engine').value==='gh'?'gh':'osrm';
+ if(selected==='gh'&&!$('ghKey').value.trim())return say('Enter your GraphHopper API key first.',true);
+ routingEngine=selected;graphKey=selected==='gh'?$('ghKey').value.trim():'';$('engineLabel').textContent=selected==='gh'?'Routing: GraphHopper':'Routing: OSRM';
  invalidate();editBackup=null;edges=parsed.edges;segments=[];start=null;active=true;$('setup').hidden=true;$('working').hidden=false;
  draw();say('Click the map at the exact starting position on '+edges[0].from+'.');
  requestAnimationFrame(()=>map.invalidateSize({pan:false}));
@@ -362,7 +426,7 @@ $('removeStart').addEventListener('click',()=>changeStart(null));
 $('cancelEdit').addEventListener('click',cancelEdit);
 $('undo').addEventListener('click',()=>{if(!segments.length||editBackup)return;invalidate();segments.pop();draw();say('Last connection removed. Earlier confirmed sections are unchanged. Suggest again or click the correct point.');map.setView(ll(at()),16)});
 $('suggest').addEventListener('click',suggest);
-$('reset').addEventListener('click',()=>{if(!confirm('Clear the current route and return to the instructions?'))return;invalidate();editBackup=null;segments=[];edges=[];start=null;active=false;$('setup').hidden=false;$('working').hidden=true;draw();say('Paste instructions and start a new route.')});
+$('reset').addEventListener('click',()=>{if(!confirm('Clear the current route and return to the instructions?'))return;invalidate();editBackup=null;segments=[];edges=[];start=null;active=false;graphKey='';$('setup').hidden=false;$('working').hidden=true;draw();say('Paste instructions and start a new route.')});
 $('fit').addEventListener('click',()=>focus([...Assisted.track(segments),...(preview?.path||[]),...(start?[start]:[])]));
 $('download').addEventListener('click',()=>{
  if(!active||!edges.length||segments.length!==edges.length||busy||editBackup)return;
