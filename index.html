@@ -1,0 +1,1160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPX Route & Waypoint Creator</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --success: #059669;
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      background: #eff6ff;
+      color: var(--primary);
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid #bfdbfe;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 440px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      margin-bottom: 16px;
+    }
+
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      background: #f1f5f9;
+      padding: 4px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+    }
+
+    .tab-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .tab-btn.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 4px;
+    }
+
+    input[type="text"], input[type="number"], textarea, select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 0.88rem;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    textarea {
+      min-height: 110px;
+      resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .field { margin-bottom: 10px; position: relative; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .btn:hover:not(:disabled) { background: #f1f5f9; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+    .btn-success {
+      background: var(--success);
+      color: #fff;
+      border-color: var(--success);
+    }
+    .btn-success:hover:not(:disabled) { background: #047857; }
+
+    .btn-danger {
+      color: var(--danger);
+      border-color: #fecaca;
+      background: var(--danger-bg);
+    }
+    .btn-danger:hover:not(:disabled) { background: #fee2e2; }
+
+    .btn-sm { padding: 4px 8px; font-size: 0.78rem; }
+
+    .suggestions {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      right: 0;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+      z-index: 500;
+      max-height: 230px;
+      overflow-y: auto;
+      margin-top: 4px;
+      display: none;
+    }
+
+    .suggestion-item {
+      padding: 8px 12px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .suggestion-item:last-child { border-bottom: none; }
+    .suggestion-item:hover { background: #eff6ff; }
+    .suggestion-title { font-weight: 600; color: var(--text); }
+    .suggestion-sub { font-size: 0.74rem; color: var(--muted); }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+      color: #334155;
+      margin: 8px 0;
+      cursor: pointer;
+    }
+    .checkbox-row input { width: auto; margin: 0; }
+
+    #map {
+      height: 440px;
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      z-index: 1;
+    }
+
+    .map-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .stats-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.82rem;
+      margin-bottom: 12px;
+    }
+    .stats-bar strong { color: var(--text); }
+
+    .wp-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .wp-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+    }
+
+    .wp-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 0.76rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .wp-body { flex: 1; min-width: 0; }
+    .wp-title-input {
+      font-weight: 600;
+      border: 1px solid transparent;
+      padding: 2px 6px;
+      margin-left: -6px;
+      border-radius: 5px;
+      width: 100%;
+      font-size: 0.88rem;
+    }
+    .wp-title-input:hover, .wp-title-input:focus {
+      border-color: var(--border);
+      background: #f8fafc;
+    }
+    .wp-meta {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .wp-actions {
+      display: flex;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .progress-wrap {
+      display: none;
+      margin-top: 10px;
+      font-size: 0.8rem;
+    }
+    .progress-bar {
+      height: 6px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      width: 0%;
+      transition: width 0.2s;
+    }
+
+    .error-box {
+      display: none;
+      margin-top: 10px;
+      padding: 10px;
+      background: var(--danger-bg);
+      border: 1px solid #fecaca;
+      border-radius: 7px;
+      color: var(--danger);
+      font-size: 0.8rem;
+    }
+
+    .gpx-preview {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 12px;
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.76rem;
+      max-height: 220px;
+      overflow: auto;
+      white-space: pre;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 24px 12px;
+      color: var(--muted);
+      font-size: 0.85rem;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+    }
+
+    .leaflet-div-icon { background: transparent; border: none; }
+    .pin-marker {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: #2563eb;
+      color: #fff;
+      border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+      font-weight: 700;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>
+    <span>GPX Route &amp; Waypoint Creator</span>
+    <span class="badge">GPX 1.1</span>
+  </h1>
+  <div class="header-actions">
+    <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
+    <button class="btn btn-sm btn-danger" id="btnClearAll" type="button">Clear All</button>
+    <button class="btn btn-sm" id="btnCopyGpx" type="button">Copy GPX</button>
+    <button class="btn btn-sm btn-success" id="btnDownloadGpx" type="button">Download .gpx</button>
+  </div>
+</header>
+
+<main>
+  <!-- Left Column: Input & Settings -->
+  <div>
+    <div class="card">
+      <h2>Add Waypoints</h2>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="tab-street" type="button">Street Search</button>
+        <button class="tab-btn" data-tab="tab-bulk-streets" type="button">Bulk Streets</button>
+        <button class="tab-btn" data-tab="tab-coords" type="button">Coordinates</button>
+      </div>
+
+      <!-- Tab 1: Single Street & Town Search -->
+      <div id="tab-street" class="tab-panel active">
+        <div class="field">
+          <label for="streetQuery">Street Name &amp; Town</label>
+          <input type="text" id="streetQuery" placeholder="e.g. Waterside Drive, Slough" autocomplete="off" />
+          <div id="suggestions" class="suggestions"></div>
+          <button class="btn btn-sm" id="btnFindMatches" type="button" style="margin-top:6px">Find street matches</button>
+        </div>
+        <div class="row">
+          <div>
+            <label for="streetLabel">Custom Stop Name (optional)</label>
+            <input type="text" id="streetLabel" placeholder="e.g. Start - Test Centre" />
+          </div>
+          <div>
+            <label for="streetNote">Note / Description (optional)</label>
+            <input type="text" id="streetNote" placeholder="e.g. Turn left at roundabout" />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="ukBias" checked />
+          Prioritise UK (Great Britain) addresses
+        </label>
+        <button class="btn btn-primary" id="btnSearchAdd" type="button" style="width:100%; margin-top:6px;">
+          Find &amp; Add Stop
+        </button>
+      </div>
+
+      <!-- Tab 2: Bulk Street List -->
+      <div id="tab-bulk-streets" class="tab-panel">
+        <div class="field">
+          <label for="bulkStreetsInput">Paste Streets &amp; Towns (one per line)</label>
+          <textarea id="bulkStreetsInput" placeholder="Waterside Drive, Slough&#10;Tuns Lane, Slough&#10;Bath Road, Maidenhead&#10;Custom Label | Crest Road, High Wycombe | Optional note"></textarea>
+        </div>
+        <div style="font-size: 0.76rem; color: var(--muted); margin-bottom: 10px;">
+          Format: <code>Street, Town</code> or <code>Custom Name | Street, Town | Note</code>
+        </div>
+        <button class="btn btn-primary" id="btnProcessBulkStreets" type="button" style="width:100%;">
+          Geocode &amp; Add All Stops
+        </button>
+        <div class="progress-wrap" id="bulkProgressWrap">
+          <div id="bulkProgressText">Processing 0 of 0...</div>
+          <div class="progress-bar"><div class="progress-fill" id="bulkProgressFill"></div></div>
+        </div>
+        <div class="error-box" id="bulkErrors"></div>
+      </div>
+
+      <!-- Tab 3: Coordinates / Raw Text -->
+      <div id="tab-coords" class="tab-panel">
+        <div class="field">
+          <label for="bulkCoordsInput">Paste Coordinates (Name, Lat, Lon, Note)</label>
+          <textarea id="bulkCoordsInput" placeholder="Slough DTC, 51.5095, -0.6083, Start point&#10;51.5142, -0.6311, Roundabout exit"></textarea>
+        </div>
+        <button class="btn btn-primary" id="btnParseCoords" type="button" style="width:100%;">
+          Add Coordinates
+        </button>
+      </div>
+    </div>
+
+    <!-- Route & GPX Options -->
+    <div class="card">
+      <h2>Route &amp; GPX Settings</h2>
+      <p style="font-size:0.76rem;color:var(--muted)">For occasional personal use only. Street lookups and coordinates are sent to external map and routing services. Do not enter confidential material. See the <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">Nominatim usage policy</a>.</p>
+      <div class="field">
+        <label for="routeName">Route Name</label>
+        <input type="text" id="routeName" value="Custom Driving Route" />
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="snapToRoads" checked />
+        Snap route to driving roads (OSRM)
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" id="includeWpt" checked />
+        Include standalone <code>&lt;wpt&gt;</code> waypoint pins
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" id="includeRte" checked />
+        Include <code>&lt;rte&gt;</code> route turn points
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" id="includeTrk" checked />
+        Include <code>&lt;trk&gt;</code> full road track
+      </label>
+    </div>
+  </div>
+
+  <!-- Right Column: Map, Waypoint List & GPX XML -->
+  <div>
+    <div class="card">
+      <div class="map-toolbar">
+        <span><strong>Interactive Map:</strong> Click anywhere on the map to add &amp; reverse-geocode a stop. Drag pins to adjust.</span>
+        <button class="btn btn-sm" id="btnFitBounds" type="button">Fit Route to Map</button>
+      </div>
+      <div id="map"></div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>Route Waypoints (<span id="wpCount">0</span>)</span>
+        <span id="routingStatus" style="font-size: 0.76rem; font-weight: 500; color: var(--muted);"></span>
+      </h2>
+      <div class="stats-bar">
+        <div>Stops: <strong id="statStops">0</strong></div>
+        <div>Road Distance: <strong id="statDist">0.00 km (0.00 mi)</strong></div>
+        <div>Est. Drive Time: <strong id="statTime">0 min</strong></div>
+      </div>
+      <div id="wpList" class="wp-list">
+        <div class="empty-state">No waypoints yet. Search for a street and town, paste a list, or click the map.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>GPX 1.1 XML Preview</span>
+        <span style="font-size: 0.75rem; color: var(--muted); font-weight: 400;">Live output</span>
+      </h2>
+      <div id="gpxPreview" class="gpx-preview"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+  // State
+  let waypoints = [];
+  let routedGeometry = []; // Array of [lat, lon]
+  let routedDistanceMeters = 0;
+  let routedDurationSeconds = 0;
+  let markersLayer = null;
+  let routeLineLayer = null;
+  let selectedSuggestion = null;
+
+  // Initialize Leaflet Map (Default centered on Slough / Thames Valley, UK)
+  const map = L.map('map').setView([51.5105, -0.5950], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  markersLayer = L.layerGroup().addTo(map);
+  routeLineLayer = L.polyline([], { color: '#2563eb', weight: 5, opacity: 0.8 }).addTo(map);
+
+  // Tab Switching
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(btn.dataset.tab).classList.add('active');
+    });
+  });
+
+  // Serialize geocoding requests in this page; cache repeated lookups for the session.
+  let geocodeQueue = Promise.resolve();
+  let nextGeocodeAt = 0;
+  const geocodeCache = new Map();
+  function geocodeRequest(url) {
+    const job = geocodeQueue.then(async () => {
+      if (geocodeCache.has(url)) return geocodeCache.get(url);
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, nextGeocodeAt - Date.now())));
+      nextGeocodeAt = Date.now() + 1100;
+      const response = await fetch(url, { headers: { 'Accept-Language': 'en-GB,en' } });
+      if (!response.ok) throw new Error('Geocoding service unavailable');
+      const data = await response.json();
+      geocodeCache.set(url, data);
+      return data;
+    });
+    geocodeQueue = job.catch(() => {});
+    return job;
+  }
+
+  // Nominatim Geocoding Helper
+  async function geocodeAddress(query) {
+    const ukOnly = document.getElementById('ukBias').checked;
+    const params = new URLSearchParams({
+      q: query,
+      format: 'json',
+      addressdetails: '1',
+      limit: '5'
+    });
+    if (ukOnly) params.set('countrycodes', 'gb');
+
+    return geocodeRequest(`https://nominatim.openstreetmap.org/search?${params.toString()}`);
+  }
+
+  // Reverse Geocoding Helper
+  async function reverseGeocode(lat, lon) {
+    try {
+      const params = new URLSearchParams({
+        lat: lat.toFixed(6),
+        lon: lon.toFixed(6),
+        format: 'json'
+      });
+      const data = await geocodeRequest(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`);
+      if (data && data.address) {
+        const road = data.address.road || data.address.pedestrian || data.address.suburb || '';
+        const town = data.address.town || data.address.city || data.address.village || '';
+        if (road && town) return `${road}, ${town}`;
+        if (road) return road;
+      }
+      return data.display_name ? data.display_name.split(',').slice(0, 2).join(',').trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Format clean short name from Nominatim result
+  function formatPlaceName(item, fallback) {
+    if (item.address) {
+      const road = item.address.road || item.address.pedestrian || item.address.neighbourhood || item.name || '';
+      const town = item.address.town || item.address.city || item.address.village || item.address.county || '';
+      if (road && town && road !== town) return `${road}, ${town}`;
+      if (road) return road;
+    }
+    return fallback || item.display_name.split(',').slice(0, 2).join(',').trim();
+  }
+
+  // Explicit user-triggered street search (no autocomplete).
+  const streetQueryInput = document.getElementById('streetQuery');
+  const suggestionsBox = document.getElementById('suggestions');
+  streetQueryInput.addEventListener('input', () => {
+    selectedSuggestion = null;
+    suggestionsBox.style.display = 'none';
+  });
+  document.getElementById('btnFindMatches').addEventListener('click', async () => {
+    const val = streetQueryInput.value.trim();
+    if (!val) return alert('Enter a street name and town.');
+    const btn = document.getElementById('btnFindMatches');
+    btn.disabled = true;
+    try {
+      const results = await geocodeAddress(val);
+      if (streetQueryInput.value.trim() !== val) return;
+      suggestionsBox.innerHTML = '';
+      if (!results.length) return alert('No street matches found.');
+      results.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'suggestion-item';
+        const shortTitle = formatPlaceName(item, val);
+        div.innerHTML = `<div class="suggestion-title">${escapeHtml(shortTitle)}</div>
+                         <div class="suggestion-sub">${escapeHtml(item.display_name)}</div>`;
+        div.addEventListener('click', () => {
+          selectedSuggestion = item;
+          streetQueryInput.value = shortTitle;
+          suggestionsBox.style.display = 'none';
+        });
+        suggestionsBox.appendChild(div);
+      });
+      suggestionsBox.style.display = 'block';
+    } catch (err) {
+      alert('Error looking up address: ' + err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.field')) {
+      suggestionsBox.style.display = 'none';
+    }
+  });
+
+  // Add Single Street Stop
+  document.getElementById('btnSearchAdd').addEventListener('click', async () => {
+    const query = streetQueryInput.value.trim();
+    const customLabel = document.getElementById('streetLabel').value.trim();
+    const note = document.getElementById('streetNote').value.trim();
+    if (!query) return alert('Please enter a street name and town.');
+
+    const btn = document.getElementById('btnSearchAdd');
+    btn.disabled = true;
+    btn.textContent = 'Searching...';
+
+    try {
+      let match = selectedSuggestion;
+      if (!match) {
+        const results = await geocodeAddress(query);
+        if (!results.length) {
+          alert(`Could not find "${query}". Try adding the town or postcode.`);
+          return;
+        }
+        match = results[0];
+      }
+
+      const name = customLabel || formatPlaceName(match, query);
+      addWaypoint({
+        name,
+        lat: parseFloat(match.lat),
+        lon: parseFloat(match.lon),
+        desc: note || match.display_name
+      });
+
+      streetQueryInput.value = '';
+      document.getElementById('streetLabel').value = '';
+      document.getElementById('streetNote').value = '';
+      selectedSuggestion = null;
+      suggestionsBox.style.display = 'none';
+    } catch (err) {
+      alert('Error looking up address: ' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Find & Add Stop';
+    }
+  });
+
+  // Bulk Street Processing
+  document.getElementById('btnProcessBulkStreets').addEventListener('click', async () => {
+    const raw = document.getElementById('bulkStreetsInput').value.trim();
+    if (!raw) return alert('Paste at least one street and town.');
+
+    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines.length > 20) return alert('For occasional small lookups, use at most 20 streets. For larger or regular batches, use a dedicated geocoding provider.');
+    const btn = document.getElementById('btnProcessBulkStreets');
+    const progWrap = document.getElementById('bulkProgressWrap');
+    const progText = document.getElementById('bulkProgressText');
+    const progFill = document.getElementById('bulkProgressFill');
+    const errBox = document.getElementById('bulkErrors');
+
+    btn.disabled = true;
+    progWrap.style.display = 'block';
+    errBox.style.display = 'none';
+    errBox.innerHTML = '';
+
+    const failed = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      progText.textContent = `Geocoding ${i + 1} of ${lines.length}...`;
+      progFill.style.width = `${Math.round(((i + 1) / lines.length) * 100)}%`;
+
+      let customName = '';
+      let addressQuery = lines[i];
+      let note = '';
+
+      if (lines[i].includes('|')) {
+        const parts = lines[i].split('|').map(p => p.trim());
+        customName = parts[0] || '';
+        addressQuery = parts[1] || '';
+        note = parts[2] || '';
+      }
+
+      try {
+        const results = await geocodeAddress(addressQuery);
+        if (results && results.length > 0) {
+          const top = results[0];
+          waypoints.push({
+            id: crypto.randomUUID(),
+            name: customName || formatPlaceName(top, addressQuery),
+            lat: parseFloat(top.lat),
+            lon: parseFloat(top.lon),
+            desc: note || top.display_name
+          });
+        } else {
+          failed.push(lines[i]);
+        }
+      } catch {
+        failed.push(lines[i]);
+      }
+
+      // Respect Nominatim 1 req/sec rate guideline
+      if (i < lines.length - 1) {
+        await new Promise(r => setTimeout(r, 1050));
+      }
+    }
+
+    btn.disabled = false;
+    progText.textContent = `Completed ${lines.length - failed.length} of ${lines.length} stops.`;
+    if (failed.length) {
+      errBox.style.display = 'block';
+      errBox.innerHTML = `<strong>Unresolved lines (${failed.length}):</strong><br>` +
+        failed.map(f => escapeHtml(f)).join('<br>');
+    } else {
+      document.getElementById('bulkStreetsInput').value = '';
+    }
+
+    await refreshAll(true);
+  });
+
+  // Bulk Coordinates Parser
+  document.getElementById('btnParseCoords').addEventListener('click', async () => {
+    const raw = document.getElementById('bulkCoordsInput').value.trim();
+    if (!raw) return;
+    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    let added = 0;
+
+    lines.forEach((line, idx) => {
+      const parts = line.split(/[,;\t]+/).map(p => p.trim());
+      if (parts.length >= 2) {
+        const p0 = parseFloat(parts[0]);
+        const p1 = parseFloat(parts[1]);
+        if (!isNaN(p0) && !isNaN(p1)) {
+          waypoints.push({
+            id: crypto.randomUUID(),
+            name: parts[2] || `Waypoint ${waypoints.length + 1}`,
+            lat: p0,
+            lon: p1,
+            desc: parts.slice(3).join(', ')
+          });
+          added++;
+        } else if (parts.length >= 3) {
+          const lat = parseFloat(parts[1]);
+          const lon = parseFloat(parts[2]);
+          if (!isNaN(lat) && !isNaN(lon)) {
+            waypoints.push({
+              id: crypto.randomUUID(),
+              name: parts[0] || `Waypoint ${waypoints.length + 1}`,
+              lat,
+              lon,
+              desc: parts.slice(3).join(', ')
+            });
+            added++;
+          }
+        }
+      }
+    });
+
+    if (added > 0) {
+      document.getElementById('bulkCoordsInput').value = '';
+      await refreshAll(true);
+    } else {
+      alert('No valid coordinates found. Use format: Name, Lat, Lon');
+    }
+  });
+
+  // Map Click -> Add & Reverse Geocode
+  map.on('click', async (e) => {
+    const { lat, lng } = e.latlng;
+    const tempId = crypto.randomUUID();
+    const wp = {
+      id: tempId,
+      name: `Pin ${waypoints.length + 1} (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+      lat,
+      lon: lng,
+      desc: ''
+    };
+    waypoints.push(wp);
+    await refreshAll(false);
+
+    const resolvedName = await reverseGeocode(lat, lng);
+    if (resolvedName) {
+      const target = waypoints.find(w => w.id === tempId);
+      if (target) {
+        target.name = resolvedName;
+        renderWaypointList();
+        renderGpxPreview();
+      }
+    }
+  });
+
+  function addWaypoint(wp) {
+    waypoints.push({ id: crypto.randomUUID(), ...wp });
+    refreshAll(true);
+  }
+
+  // OSRM Road Routing
+  async function updateRouting() {
+    const statusEl = document.getElementById('routingStatus');
+    const snap = document.getElementById('snapToRoads').checked;
+
+    if (waypoints.length < 2) {
+      routedGeometry = waypoints.map(w => [w.lat, w.lon]);
+      routedDistanceMeters = 0;
+      routedDurationSeconds = 0;
+      statusEl.textContent = '';
+      return;
+    }
+
+    if (!snap) {
+      routedGeometry = waypoints.map(w => [w.lat, w.lon]);
+      routedDistanceMeters = calcStraightDistance(routedGeometry);
+      routedDurationSeconds = Math.round(routedDistanceMeters / 11.1);
+      statusEl.textContent = 'Direct straight-line mode';
+      return;
+    }
+
+    statusEl.textContent = 'Calculating driving route...';
+    try {
+      const coordsParam = waypoints.map(w => `${w.lon.toFixed(6)},${w.lat.toFixed(6)}`).join(';');
+      const url = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('OSRM failed');
+      const data = await res.json();
+      if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+        const route = data.routes[0];
+        routedGeometry = route.geometry.coordinates.map(c => [c[1], c[0]]);
+        routedDistanceMeters = route.distance;
+        routedDurationSeconds = route.duration;
+        statusEl.textContent = 'Snapped to driving roads';
+      } else {
+        throw new Error('No road route found');
+      }
+    } catch {
+      routedGeometry = waypoints.map(w => [w.lat, w.lon]);
+      routedDistanceMeters = calcStraightDistance(routedGeometry);
+      routedDurationSeconds = Math.round(routedDistanceMeters / 11.1);
+      statusEl.textContent = 'Fallback to direct lines';
+    }
+  }
+
+  function calcStraightDistance(latlngs) {
+    let total = 0;
+    for (let i = 1; i < latlngs.length; i++) {
+      total += map.distance(latlngs[i - 1], latlngs[i]);
+    }
+    return total;
+  }
+
+  // Render Map Pins & Polyline
+  function renderMap(fit = false) {
+    markersLayer.clearLayers();
+    waypoints.forEach((wp, idx) => {
+      const icon = L.divIcon({
+        className: 'leaflet-div-icon',
+        html: `<div class="pin-marker">${idx + 1}</div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13]
+      });
+
+      const marker = L.marker([wp.lat, wp.lon], { icon, draggable: true });
+      marker.bindPopup(`<strong>${idx + 1}. ${escapeHtml(wp.name)}</strong><br><small>${wp.lat.toFixed(5)}, ${wp.lon.toFixed(5)}</small>`);
+      marker.on('dragend', async (e) => {
+        const pos = e.target.getLatLng();
+        wp.lat = pos.lat;
+        wp.lon = pos.lng;
+        await refreshAll(false);
+      });
+      markersLayer.addLayer(marker);
+    });
+
+    routeLineLayer.setLatLngs(routedGeometry);
+
+    if (fit && waypoints.length > 0) {
+      const bounds = L.latLngBounds(routedGeometry.length ? routedGeometry : waypoints.map(w => [w.lat, w.lon]));
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+    }
+  }
+
+  // Render Waypoint List UI
+  function renderWaypointList() {
+    const list = document.getElementById('wpList');
+    document.getElementById('wpCount').textContent = waypoints.length;
+    document.getElementById('statStops').textContent = waypoints.length;
+
+    const km = (routedDistanceMeters / 1000).toFixed(2);
+    const miles = (routedDistanceMeters / 1609.344).toFixed(2);
+    const mins = Math.round(routedDurationSeconds / 60);
+    document.getElementById('statDist').textContent = `${km} km (${miles} mi)`;
+    document.getElementById('statTime').textContent = `${mins} min`;
+
+    if (!waypoints.length) {
+      list.innerHTML = '<div class="empty-state">No waypoints yet. Search for a street and town, paste a list, or click the map.</div>';
+      return;
+    }
+
+    list.innerHTML = '';
+    waypoints.forEach((wp, idx) => {
+      const item = document.createElement('div');
+      item.className = 'wp-item';
+      item.innerHTML = `
+        <div class="wp-num">${idx + 1}</div>
+        <div class="wp-body">
+          <input class="wp-title-input" type="text" value="${escapeAttr(wp.name)}" aria-label="Waypoint name" />
+          <div class="wp-meta">${wp.lat.toFixed(5)}, ${wp.lon.toFixed(5)}</div>
+        </div>
+        <div class="wp-actions">
+          <button class="btn btn-sm" data-act="up" title="Move up" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
+          <button class="btn btn-sm" data-act="down" title="Move down" ${idx === waypoints.length - 1 ? 'disabled' : ''}>&darr;</button>
+          <button class="btn btn-sm btn-danger" data-act="del" title="Remove">&times;</button>
+        </div>
+      `;
+
+      const titleInput = item.querySelector('.wp-title-input');
+      titleInput.addEventListener('change', () => {
+        wp.name = titleInput.value.trim() || `Stop ${idx + 1}`;
+        renderMap(false);
+        renderGpxPreview();
+      });
+
+      item.querySelector('[data-act="up"]').addEventListener('click', () => {
+        if (idx === 0) return;
+        [waypoints[idx - 1], waypoints[idx]] = [waypoints[idx], waypoints[idx - 1]];
+        refreshAll(false);
+      });
+
+      item.querySelector('[data-act="down"]').addEventListener('click', () => {
+        if (idx === waypoints.length - 1) return;
+        [waypoints[idx + 1], waypoints[idx]] = [waypoints[idx], waypoints[idx + 1]];
+        refreshAll(false);
+      });
+
+      item.querySelector('[data-act="del"]').addEventListener('click', () => {
+        waypoints.splice(idx, 1);
+        refreshAll(false);
+      });
+
+      list.appendChild(item);
+    });
+  }
+
+  // Generate GPX 1.1 XML String
+  function buildGpxXml() {
+    const routeName = escapeXml(document.getElementById('routeName').value.trim() || 'Custom Driving Route');
+    const incWpt = document.getElementById('includeWpt').checked;
+    const incRte = document.getElementById('includeRte').checked;
+    const incTrk = document.getElementById('includeTrk').checked;
+    const now = new Date().toISOString();
+
+    let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
+    xml += `<gpx version="1.1" creator="GPX Route &amp; Waypoint Creator" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">\n`;
+    xml += `  <metadata>\n    <name>${routeName}</name>\n    <time>${now}</time>\n  </metadata>\n`;
+
+    if (incWpt) {
+      waypoints.forEach((wp, i) => {
+        xml += `  <wpt lat="${wp.lat.toFixed(6)}" lon="${wp.lon.toFixed(6)}">\n`;
+        xml += `    <name>${escapeXml(wp.name)}</name>\n`;
+        if (wp.desc) xml += `    <desc>${escapeXml(wp.desc)}</desc>\n`;
+        xml += `  </wpt>\n`;
+      });
+    }
+
+    if (incRte && waypoints.length > 0) {
+      xml += `  <rte>\n    <name>${routeName}</name>\n`;
+      waypoints.forEach((wp) => {
+        xml += `    <rtept lat="${wp.lat.toFixed(6)}" lon="${wp.lon.toFixed(6)}">\n`;
+        xml += `      <name>${escapeXml(wp.name)}</name>\n`;
+        if (wp.desc) xml += `      <desc>${escapeXml(wp.desc)}</desc>\n`;
+        xml += `    </rtept>\n`;
+      });
+      xml += `  </rte>\n`;
+    }
+
+    if (incTrk && routedGeometry.length > 0) {
+      xml += `  <trk>\n    <name>${routeName}</name>\n    <trkseg>\n`;
+      routedGeometry.forEach(([lat, lon]) => {
+        xml += `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}" />\n`;
+      });
+      xml += `    </trkseg>\n  </trk>\n`;
+    }
+
+    xml += `</gpx>`;
+    return xml;
+  }
+
+  function renderGpxPreview() {
+    document.getElementById('gpxPreview').textContent = buildGpxXml();
+  }
+
+  async function refreshAll(fit = false) {
+    await updateRouting();
+    renderMap(fit);
+    renderWaypointList();
+    renderGpxPreview();
+  }
+
+  // Controls & Export Listeners
+  ['routeName', 'includeWpt', 'includeRte', 'includeTrk'].forEach(id => {
+    document.getElementById(id).addEventListener('input', renderGpxPreview);
+    document.getElementById(id).addEventListener('change', renderGpxPreview);
+  });
+
+  document.getElementById('snapToRoads').addEventListener('change', () => refreshAll(false));
+  document.getElementById('btnFitBounds').addEventListener('click', () => renderMap(true));
+
+  document.getElementById('btnClearAll').addEventListener('click', () => {
+    if (!waypoints.length || confirm('Clear all waypoints?')) {
+      waypoints = [];
+      refreshAll(false);
+    }
+  });
+
+  document.getElementById('btnLoadSample').addEventListener('click', () => {
+    document.getElementById('routeName').value = 'Slough Local Loop';
+    waypoints = [
+      { id: crypto.randomUUID(), name: 'Waterside Drive, Slough', lat: 51.5067, lon: -0.6085, desc: 'Start point' },
+      { id: crypto.randomUUID(), name: 'Tuns Lane, Slough', lat: 51.5076, lon: -0.6012, desc: 'Junction approach' },
+      { id: crypto.randomUUID(), name: 'Bath Road, Slough', lat: 51.5146, lon: -0.6285, desc: 'Dual carriageway section' },
+      { id: crypto.randomUUID(), name: 'Farnham Road, Slough', lat: 51.5229, lon: -0.6138, desc: 'Return loop' }
+    ];
+    refreshAll(true);
+  });
+
+  document.getElementById('btnCopyGpx').addEventListener('click', async () => {
+    const xml = buildGpxXml();
+    await navigator.clipboard.writeText(xml);
+    const btn = document.getElementById('btnCopyGpx');
+    const orig = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(() => btn.textContent = orig, 1500);
+  });
+
+  document.getElementById('btnDownloadGpx').addEventListener('click', () => {
+    if (!waypoints.length) return alert('Add at least one waypoint before downloading.');
+    const xml = buildGpxXml();
+    const slug = (document.getElementById('routeName').value.trim() || 'route')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const blob = new Blob([xml], { type: 'application/gpx+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug || 'route'}.gpx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  // Escaping helpers
+  function escapeXml(str) {
+    return String(str).replace(/[<>&'"]/g, c => ({
+      '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;'
+    }[c]));
+  }
+  function escapeHtml(str) {
+    return String(str).replace(/[<>&"]/g, c => ({
+      '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;'
+    }[c]));
+  }
+  function escapeAttr(str) {
+    return escapeHtml(str);
+  }
+
+  // Initial render
+  renderGpxPreview();
+</script>
+</body>
+</html>
