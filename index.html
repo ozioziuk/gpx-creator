@@ -483,7 +483,7 @@
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1 · v1.5.1 beta</span>
+    <span class="badge">GPX 1.1 · v1.6 beta</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -584,9 +584,17 @@
     <!-- Route & GPX Options -->
     <div class="card">
       <h2>Route &amp; GPX Settings</h2>
-      <p style="font-size:0.76rem;color:var(--muted)">For occasional personal use only. Street lookups and coordinates are sent to external map and routing services. Do not enter confidential material. See the <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">Nominatim usage policy</a>.</p>
+      <p style="font-size:0.76rem;color:var(--muted)">For occasional personal use only. Street lookups and coordinates are sent to the selected external search provider and routing service. Do not enter confidential material. See the <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">Nominatim usage policy</a>.</p>
+      <div class="field">
+        <label for="geocodeProvider">Street search provider</label>
+        <select id="geocodeProvider">
+          <option value="photon" selected>Photon (experimental)</option>
+          <option value="nominatim">Nominatim (previous)</option>
+        </select>
+        <p id="geocodeProviderHelp" style="font-size:.77rem;color:var(--muted)">Photon searches OpenStreetMap with location bias and duplicate removal. Results are points, not full road geometry. Use its public demo only for occasional modest tests. <a href="https://github.com/komoot/photon" target="_blank" rel="noopener noreferrer">Photon documentation</a>.</p>
+      </div>
       <details style="font-size:.77rem;margin-bottom:10px">
-        <summary>Geocoding provider (advanced)</summary>
+        <summary>Custom Nominatim provider (advanced)</summary>
         <label for="geocodeEndpoint" style="margin-top:6px">Nominatim-compatible service base URL</label>
         <input type="text" id="geocodeEndpoint" value="https://nominatim.openstreetmap.org" />
         <p style="color:var(--muted)">Public service is for occasional small searches only. For regular use, configure an approved compatible provider. Do not include API secrets or confidential data.</p>
@@ -764,9 +772,42 @@
     if(!/^https:\/\/[^\s?#]+$/i.test(raw))throw new Error('Enter a valid HTTPS geocoding base URL');
     return raw;
   }
-  // Nominatim Geocoding Helper
+  // Photon returns GeoJSON point features; adapt to the existing search result model.
+  function selectedGeocoder() {
+    return document.getElementById('geocodeProvider').value==='photon'?'photon':'nominatim';
+  }
+  function photonResults(data,ukOnly=false,streetOnly=false) {
+    if(!Array.isArray(data?.features))throw new Error('Photon returned an unexpected response');
+    return data.features.flatMap(feature=>{
+      const p=feature.properties||{},c=feature.geometry?.coordinates;
+      if(feature.geometry?.type!=='Point'||!Array.isArray(c)||!validCoordinates(c[1],c[0]))return [];
+      if(ukOnly&&p.countrycode&&String(p.countrycode).toUpperCase()!=='GB')return [];
+      const isStreet=p.osm_key==='highway'||p.type==='street'||p.layer==='street';
+      if(streetOnly&&!isStreet)return [];
+      const name=p.name||p.street||'';
+      const road=isStreet?(p.name||p.street||''):(p.street||'');
+      return [{provider:'photon',lat:String(c[1]),lon:String(c[0]),name,
+        class:isStreet?'highway':p.osm_key||'',
+        osm_type:({W:'way',N:'node',R:'relation'})[p.osm_type]||p.osm_type,osm_id:p.osm_id,
+        address:{road,city:p.city||'',town:p.town||'',village:p.village||'',suburb:p.district||p.locality||'',county:p.county||'',postcode:p.postcode||''},
+        display_name:[name,p.district,p.city||p.town||p.village,p.county,p.postcode,p.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', ')||road}];
+    });
+  }
   async function geocodeAddress(query, options = {}) {
     const ukOnly = document.getElementById('ukBias').checked;
+    if(selectedGeocoder()==='photon') {
+      const params=new URLSearchParams({q:query,limit:'5',lang:'en'});
+      if(ukOnly)params.set('countrycode','GB');
+      if(options.geometry)params.set('layer','street');
+      if(options.bounds) {
+        const [west,north,east,south]=options.bounds;
+        params.set('bbox',[west,south,east,north].join(','));
+      }
+      if(options.bias && validCoordinates(options.bias[0],options.bias[1])) {
+        params.set('lat',String(options.bias[0]));params.set('lon',String(options.bias[1]));params.set('zoom','12');
+      }
+      return photonResults(await geocodeRequest('https://photon.komoot.io/api/?'+params.toString()),ukOnly,!!options.geometry);
+    }
     const params = new URLSearchParams({
       q: query,
       format: 'json',
@@ -783,6 +824,13 @@
   // Reverse Geocoding Helper
   async function reverseGeocode(lat, lon) {
     try {
+      if(selectedGeocoder()==='photon') {
+        const params=new URLSearchParams({lat:String(lat),lon:String(lon),limit:'1'});
+        const results=photonResults(await geocodeRequest('https://photon.komoot.io/reverse?'+params.toString()));
+        if(!results.length)return null;
+        const item=results[0],a=item.address;
+        return a.road?[a.road,a.town||a.city||a.village].filter(Boolean).join(', '):item.display_name||null;
+      }
       const params = new URLSearchParams({
         lat: lat.toFixed(6),
         lon: lon.toFixed(6),
@@ -913,7 +961,7 @@
 
   function setBulkBusy(busy) {
     bulkBusy = busy;
-    ['btnProcessBulkStreets','btnSearchAdd','btnFindMatches','btnParseCoords','btnClearAll','btnLoadSample','btnPreviewStructured','btnImportStructured','routingMode','noteDirection','geocodeEndpoint'].forEach(id => {
+    ['btnProcessBulkStreets','btnSearchAdd','btnFindMatches','btnParseCoords','btnClearAll','btnLoadSample','btnPreviewStructured','btnImportStructured','routingMode','noteDirection','geocodeEndpoint','geocodeProvider'].forEach(id => {
       document.getElementById(id).disabled = busy;
     });
     bulkInput.disabled = busy;
@@ -1194,7 +1242,7 @@
   }
   function setRoadMatch(row,found,contextual=false) {
     const top=found.top,mapped=mappedRoad(top);
-    row.lookupNote=(mapped!==row.name?'Mapped as '+mapped+'. ':'')+
+    row.lookupNote=(top.provider==='photon'?'Photon point match. ':'')+(mapped!==row.name?'Mapped as '+mapped+'. ':'')+
       (found.provisional?'Provisional road segment; check location. ':found.group?.length>1?'Connected road segments grouped. ':'')+
       (contextual?'Contextual match; review location.':'');
     row.roadOptions=found.candidates;
@@ -1215,7 +1263,9 @@
       if(!bounds)throw new Error('Locate neighbouring roads first, or enter a more specific address.');
       query=spacedRoad(target);
     }
-    const results=await geocodeAddress(query,{geometry:true,bounds});
+    const neighbours=contextPoints(row);
+    const bias=neighbours.length?[neighbours.reduce((n,w)=>n+w.lat,0)/neighbours.length,neighbours.reduce((n,w)=>n+w.lon,0)/neighbours.length]:null;
+    const results=await geocodeAddress(query,{geometry:true,bounds,bias});
     row.roadOptions=(Array.isArray(results)?results:[]).filter(r=>isRoadResult(r,target)).slice(0,5);
     return selectRoadResult(row.roadOptions,target,contextPoints(row));
   }
@@ -2095,6 +2145,14 @@
     return escapeHtml(str);
   }
 
+  document.getElementById('geocodeProvider').addEventListener('change',()=>{
+    const help=document.getElementById('geocodeProviderHelp');
+    help.textContent=selectedGeocoder()==='photon'?
+      'Photon: location-biased street search and duplicate removal. Public demo for modest tests only; returns points, not full road geometry. Reimport to compare providers.':
+      'Nominatim: previous address search with optional road geometry. Public service is restricted to occasional small searches. Reimport to compare providers.';
+    selectedSuggestion=null;
+    suggestionsBox.style.display='none';
+  });
   // Initial render
   renderGpxPreview();
 </script>
