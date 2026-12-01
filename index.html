@@ -483,7 +483,7 @@
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1 · v1.6 beta</span>
+    <span class="badge">GPX 1.1 · v1.7 beta</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -626,8 +626,10 @@
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
         <button type="button" class="btn btn-primary btn-sm" id="btnSmart">Smart waypoint placement</button>
         <button type="button" class="btn btn-sm" id="btnUndoSmart" disabled>Undo placement</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnResolveConflicts">Resolve turn conflicts</button>
       </div>
-      <div id="smartSummary" role="status" style="font-size:0.78rem;color:var(--muted);margin-bottom:10px">Keeps start, finish and manually placed pins fixed. Shorter means best of tested candidates, not a guaranteed shortest route.</div>
+      <label class="checkbox-row"><input type="checkbox" id="resolveEndpoints" checked /> Allow conflict resolver to test unlocked start/end pins (verify exact ID boundaries)</label>
+      <div id="smartSummary" role="status" style="font-size:0.78rem;color:var(--muted);margin-bottom:10px">Smart placement keeps endpoints fixed. Resolve turn conflicts can test unlocked endpoints. Shorter means best of tested candidates, not a guaranteed shortest route.</div>
       <label class="checkbox-row">
         <input type="checkbox" id="includeWpt" checked />
         Include standalone <code>&lt;wpt&gt;</code> waypoint pins
@@ -1511,36 +1513,62 @@
     });
   }
 
+  function isCircleType(type) {
+    return /roundabout|rotary/.test(String(type||''));
+  }
+
+  function circleEvidence(entry) {
+    const {step,index,steps}=entry;
+    const m=step.maneuver||{};
+    // Only associate an immediately adjacent roundabout sequence with this entry.
+    let first=isCircleType(m.type)?index:-1;
+    if(first<0 && isCircleType(steps[index-1]?.maneuver?.type))first=index-1;
+    if(first<0)return {circle:false,exit:null,modifier:''};
+    while(first>0&&isCircleType(steps[first-1]?.maneuver?.type))first--;
+    const sequence=steps.slice(first,index+1).map(s=>s.maneuver||{});
+    const entryM=sequence.find(x=>isCircleType(x.type)&&!String(x.type).startsWith('exit'))||{};
+    const exits=sequence.map(x=>x.exit).filter(x=>Number.isInteger(x)&&x>0);
+    const exit=exits.length && new Set(exits).size===1?exits[0]:null;
+    return {circle:true,exit,modifier:String(entryM.modifier||'')};
+  }
+
   function assessEntry(entry, instruction) {
-    const {step,index,steps} = entry;
-    const m = step.maneuver || {};
-    const modifier = String(m.modifier || '');
-    const circle = /roundabout|rotary/.test(m.type || '') ||
-      /roundabout|rotary/.test(steps[index-1]?.maneuver?.type || '');
-    const exit = m.exit ?? (/roundabout|rotary/.test(steps[index-1]?.maneuver?.type || '') ?
-      steps[index-1].maneuver.exit : null);
-    if (instruction.complex) return {state:'uncertain', text:'Multiple manoeuvres in one instruction; review manually'};
-    if (instruction.exitNo !== null && exit != null && Number(exit) !== instruction.exitNo)
-      return {state:'conflict',text:'Mapped roundabout exit '+exit+'; requested '+instruction.exitNo};
-    if (instruction.side && !instruction.roundabout && /left|right/.test(modifier) && !modifier.includes(instruction.side))
-      return {state:'conflict',text:'Mapped '+modifier+'; requested '+instruction.side};
-    if (instruction.side && !instruction.roundabout && /^(straight|uturn)$/.test(modifier))
-      return {state:'conflict',text:'Mapped '+modifier+'; requested '+instruction.side};
-    if (instruction.straight && /left|right|uturn/.test(modifier))
-      return {state:'conflict',text:'Mapped '+modifier+'; requested straight ahead'};
-    const unknown = [];
-    if (instruction.numberedRoad) unknown.push('side-road count');
-    if (instruction.lightCount) unknown.push('traffic-light count');
-    if (instruction.lights) unknown.push('traffic lights');
-    if (instruction.continuity && !['new name','continue'].includes(m.type)) unknown.push('road-name continuity');
-    if (instruction.continuity && /left|right|uturn/.test(modifier)) unknown.push('continuous road alignment');
-    if (instruction.endRoad && m.type !== 'end of road') unknown.push('end-of-road junction');
-    if (instruction.roundabout && !circle && exit == null) unknown.push('roundabout');
-    if (instruction.exitNo !== null && exit == null) unknown.push('exit number');
-    if (instruction.side && !modifier.includes(instruction.side)) unknown.push('turn direction');
-    if (instruction.straight && modifier !== 'straight') unknown.push('straight ahead');
-    if (unknown.length) return {state:'uncertain',text:'Review: '+unknown.join(', ')+' not verified'+(modifier ? ' (mapped '+modifier+')' : '')};
-    return {state:'matched',text:'Mapped '+(exit != null ? 'exit '+exit : modifier || m.type || 'junction')};
+    const {step}=entry;
+    const m=step.maneuver||{};
+    const circle=circleEvidence(entry);
+    const modifier=instruction.roundabout?circle.modifier:String(m.modifier||'');
+    const bad=text=>({state:'conflict',text,coreVerified:false});
+    if(instruction.complex)return {state:'uncertain',text:'Multiple manoeuvres in one instruction; review manually',coreVerified:false};
+    if(instruction.roundabout && !circle.circle) {
+      if(['turn','end of road','fork','merge','on ramp','off ramp'].includes(m.type))
+        return bad('Roundabout required; mapped '+(m.modifier||'ordinary')+' '+m.type+' instead');
+      return {state:'uncertain',text:'No roundabout manoeuvre reported at the named-road entry',coreVerified:false};
+    }
+    if(instruction.exitNo!==null&&circle.exit!=null&&circle.exit!==instruction.exitNo)
+      return bad('Mapped roundabout exit '+circle.exit+'; requested '+instruction.exitNo);
+    if(instruction.side&&/left|right/.test(modifier)&&!modifier.includes(instruction.side))
+      return bad('Mapped '+modifier+'; requested '+instruction.side);
+    if(instruction.side&&/^(straight|uturn)$/.test(modifier))
+      return bad('Mapped '+modifier+'; requested '+instruction.side);
+    if(instruction.straight&&/left|right|uturn/.test(modifier))
+      return bad('Mapped '+modifier+'; requested straight ahead');
+    const unknown=[];
+    if(instruction.numberedRoad)unknown.push('side-road count');
+    if(instruction.lightCount)unknown.push('traffic-light count');
+    if(instruction.lights)unknown.push('traffic lights');
+    if(instruction.continuity&&!['new name','continue'].includes(m.type))unknown.push('road-name continuity');
+    if(instruction.continuity&&/left|right|uturn/.test(modifier))unknown.push('continuous road alignment');
+    if(instruction.endRoad&&m.type!=='end of road')unknown.push('end-of-road junction');
+    if(instruction.exitNo!==null&&circle.exit==null)unknown.push('exit number');
+    if(instruction.side&&!modifier.includes(instruction.side))unknown.push('turn direction');
+    if(instruction.straight&&modifier!=='straight')unknown.push('straight ahead');
+    const coreVerified=(!instruction.roundabout||circle.circle)&&
+      (instruction.exitNo===null||circle.exit===instruction.exitNo)&&
+      (!instruction.side||modifier.includes(instruction.side))&&
+      (!instruction.straight||modifier==='straight')&&
+      !!(instruction.side||instruction.roundabout||instruction.straight);
+    if(unknown.length)return {state:'uncertain',coreVerified,text:'Review: '+unknown.join(', ')+' not verified'+(modifier?' (mapped '+modifier+')':'')};
+    return {state:'matched',coreVerified:true,text:'Mapped '+(circle.exit!=null?'roundabout exit '+circle.exit:modifier||m.type||'junction')};
   }
 
   function routeChecks(route, points, direction) {
@@ -1576,14 +1604,14 @@
   function countState(checks,state) { return checks.filter(c=>c.state===state).length; }
   function checkRank(state) { return ({conflict:0,uncertain:1,matched:2,none:2})[state] ?? 0; }
   function noRegression(base,candidate) {
-    return base.every((c,i)=>checkRank(candidate[i]?.state)>=checkRank(c.state));
+    return base.every((c,i)=>checkRank(candidate[i]?.state)>=checkRank(c.state) && (!c.coreVerified || candidate[i]?.coreVerified));
   }
   function chooseRoute(routes, points, direction, mode) {
     const options = routes.map(route=>({route,checks:routeChecks(route,points,direction),uturns:countUTurns(route)}));
     if (mode==='fastest') return options[0];
     const base=options[0];
     const safe=options.filter(o=>noRegression(base.checks,o.checks) && o.uturns<=base.uturns);
-    safe.sort((a,b)=>(mode==='instruction' ? countState(b.checks,'matched')-countState(a.checks,'matched') : 0) ||
+    safe.sort((a,b)=>(mode==='instruction' ? countState(a.checks,'conflict')-countState(b.checks,'conflict') || countState(b.checks,'matched')-countState(a.checks,'matched') : 0) ||
       a.route.distance-b.route.distance || a.route.duration-b.route.duration);
     return safe[0] || base;
   }
@@ -1734,14 +1762,87 @@
     return !!last && streetMatches(last.name,street);
   }
 
-  async function requestRoutes(points,mode,controller) {
+  function offsetPoint(location,bearing,metres) {
+    if(!Array.isArray(location)||!validCoordinates(location[1],location[0])||!Number.isFinite(bearing))return null;
+    const angle=bearing*Math.PI/180,lat=location[1],lon=location[0];
+    const cos=Math.cos(lat*Math.PI/180);
+    if(Math.abs(cos)<0.01)return null;
+    const p=[lat+Math.cos(angle)*metres/111320,lon+Math.sin(angle)*metres/(111320*cos)];
+    return validCoordinates(...p)?p:null;
+  }
+  function startsOnStreet(route,index,street) {
+    const steps=route.legs?.[index]?.steps||[];
+    const first=steps.find(s=>s.maneuver?.type!=='arrive' && s.distance>0);
+    return !!first&&streetMatches(first.name,street);
+  }
+  function conflictCandidates(route,points,checks,direction,allowEndpoints) {
+    const trials=[],seen=new Set();
+    const add=(index,latlon,reason,checkIndex)=>{
+      const w=points[index];
+      if(!w||!w.autoPlace||!w.street||(!allowEndpoints&&(index===0||index===points.length-1)))return;
+      if(!Array.isArray(latlon)||!validCoordinates(...latlon))return;
+      if(map.distance([w.lat,w.lon],latlon)<15||map.distance([w.lat,w.lon],latlon)>3500)return;
+      const key=index+':'+latlon.map(n=>n.toFixed(5)).join(',');
+      if(seen.has(key))return;seen.add(key);
+      trials.push({index,lat:latlon[0],lon:latlon[1],reason,checkIndex});
+    };
+    for(let i=0;i<checks.length;i++) {
+      if(checks[i].state!=='conflict')continue;
+      const target=direction==='leave'?i+1:i,source=target-1;
+      if(source<0||target>=points.length)continue;
+      if(structuredActive&&points[target].sourceIndex!==points[source].sourceIndex+1)continue;
+      const instruction=parseInstruction(points[i].instruction);
+      const leg=route.legs?.[source],entries=stepEntries(leg,points[target].street);
+      // Alternative points from the same geocoded road, including repeated occurrences.
+      const local=[];
+      for(const idx of [target,source])for(const c of points[idx].roadData?.candidates||[]) {
+        if(streetMatches(c.street,points[idx].street))local.push({idx,p:[c.lat,c.lon],why:'alternative mapped road point'});
+      }
+      // For an ordinary turn conflict, try the opposite side of the actual mapped junction.
+      // These are only hypotheses; snapping and the full route must confirm the result.
+      if(entries.length===1) {
+        const m=entries[0].step.maneuver||{};
+        if(!instruction.roundabout) {
+          const p=offsetPoint(m.location,m.bearing_after+180,55);
+          if(p)add(target,p,'opposite side of destination junction',i);
+          const q=offsetPoint(m.location,m.bearing_before,55);
+          if(q)add(source,q,'opposite approach to junction',i);
+        }
+      }
+      for(const c of local)add(c.idx,c.p,c.why,i);
+      // Inspect the named-road steps already returned by OSRM for other suitable positions.
+      for(const idx of [target,source]) {
+        const nearby=[route.legs?.[idx-1],route.legs?.[idx]].filter(Boolean);
+        for(const l of nearby)for(const step of l.steps||[]) {
+          if(!streetMatches(step.name,points[idx].street)||step.maneuver?.type==='arrive')continue;
+          const p=pointAfterEntry(step,35);
+          if(p)add(idx,p,'alternative position on named road',i);
+        }
+      }
+    }
+    return trials;
+  }
+  function conflictImproved(before,after,index) {
+    // A missing manoeuvre must not be counted as a repaired conflict.
+    return before[index]?.state==='conflict' &&
+      (after[index]?.state==='matched'||after[index]?.coreVerified===true) &&
+      noRegression(before,after) &&
+      after.filter(c=>c.state==='conflict').length<before.filter(c=>c.state==='conflict').length;
+  }
+  async function requestRoutes(points,mode,controller,trialIndex=-1) {
     const coords=points.map(w=>w.lon.toFixed(6)+','+w.lat.toFixed(6)).join(';');
     const url='https://router.project-osrm.org/route/v1/driving/'+coords+
-      '?overview=full&geometries=geojson&steps=true&continue_straight=true'+(mode!=='fastest'?'&alternatives=true':'');
+      '?overview=full&geometries=geojson&steps=true&continue_straight=true'+(mode!=='fastest'?'&alternatives=true':'')+
+      (trialIndex>=0?'&radiuses='+points.map((_,i)=>i===trialIndex?'35':'unlimited').join(';'):'');
     const data=await fetchJson(url,{},12000,controller);
     const routes=(data.routes||[]).filter(r=>Array.isArray(r.geometry?.coordinates) && r.geometry.coordinates.length &&
       r.geometry.coordinates.every(c=>validCoordinates(c[1],c[0])) && Number.isFinite(r.distance) && Number.isFinite(r.duration));
     if(data.code!=='Ok'||!routes.length)throw new Error('No valid road route found');
+    if(trialIndex>=0) {
+      const snap=data.waypoints?.[trialIndex];
+      if(!snap||!streetMatches(snap.name,points[trialIndex].street)||!Number.isFinite(snap.distance)||snap.distance>35)
+        throw new Error('Candidate did not snap to the requested road within 35 m');
+    }
     return routes;
   }
 
@@ -1757,7 +1858,56 @@
       selected=chooseRoute(await requestRoutes(original,mode,controller),original,direction,mode);
       if(revision!==routingRevision)return;
       let message='Road route ready. Instructions checked against mapped manoeuvres.';
-      if(optimise && mode!=='fastest') {
+      if(optimise==='conflicts' && mode!=='fastest') {
+        const current=original.map(w=>({...w}));
+        const allowEndpoints=document.getElementById('resolveEndpoints').checked;
+        const attempted=new Set();
+        const initialConflicts=countState(selected.checks,'conflict');
+        let accepted=0,attempts=0;
+        // One bounded, user-triggered pass: at most four additional OSRM requests.
+        for(let attempt=0;attempt<4;attempt++) {
+          if(revision!==routingRevision) return;
+          const candidates=conflictCandidates(selected.route,current,selected.checks,direction,allowEndpoints);
+          // Round-robin through conflicts before revisiting any one transition.
+          candidates.sort((a,b)=>([...attempted].filter(k=>k.startsWith(a.checkIndex+':')).length-
+            [...attempted].filter(k=>k.startsWith(b.checkIndex+':')).length));
+          const t=candidates.find(c=>!attempted.has(c.checkIndex+':'+c.index+':'+c.lat.toFixed(5)+','+c.lon.toFixed(5)));
+          if(!t)break;
+          attempted.add(t.checkIndex+':'+t.index+':'+t.lat.toFixed(5)+','+t.lon.toFixed(5));
+          attempts++;
+          summary.textContent='Testing conflict correction '+attempts+' of at most 4 ('+t.reason+')…';
+          await new Promise(resolve=>setTimeout(resolve,1100));
+          if(revision!==routingRevision)return;
+          try {
+            const trial=current.map(w=>({...w}));
+            trial[t.index].lat=t.lat;trial[t.index].lon=t.lon;
+            const trialController=new AbortController();routingController=trialController;
+            const routes=await requestRoutes(trial,'instruction',trialController,t.index);
+            if(revision!==routingRevision)return;
+            const suitable=routes.map(route=>({route,checks:routeChecks(route,trial,direction),uturns:countUTurns(route)}))
+              .filter(c=>conflictImproved(selected.checks,c.checks,t.checkIndex)&&c.uturns<=selected.uturns&&
+                c.route.distance<=selected.route.distance*1.2+250&&
+                (t.index===0||endsOnStreet(c.route,t.index,trial[t.index].street))&&
+                (t.index===trial.length-1||startsOnStreet(c.route,t.index,trial[t.index].street)))
+              .sort((a,b)=>countState(a.checks,'conflict')-countState(b.checks,'conflict')||a.route.distance-b.route.distance);
+            if(suitable.length) {
+              current[t.index]=trial[t.index];
+              selected=suitable[0];accepted++;
+            }
+          } catch(err) {
+            if(revision!==routingRevision)return;
+            if(/HTTP (403|429)|timed out|Network request failed/.test(err.message))break;
+          }
+          if(!countState(selected.checks,'conflict'))break;
+        }
+        if(revision!==routingRevision)return;
+        if(accepted) {
+          smartUndo=current.flatMap((w,i)=>w.lat===original[i].lat&&w.lon===original[i].lon?[]:
+            [{id:w.id,lat:original[i].lat,lon:original[i].lon,newLat:w.lat,newLon:w.lon}]);
+          smartUndo.forEach(p=>{const w=waypoints.find(x=>x.id===p.id);if(w){w.lat=p.newLat;w.lon=p.newLon;smartMovedIds.add(w.id);}});
+        }
+        message='Conflict pass: '+initialConflicts+' → '+countState(selected.checks,'conflict')+' conflicts; '+attempts+' candidate trials, '+accepted+' accepted. '+(accepted?'Review moved pins, especially ID boundaries.':'No verified improvement; original pins retained.');
+      } else if(optimise && mode!=='fastest') {
         const geometryProposal=structuredActive?proposeGeometryPlacement(original):{moved:[]};
         const proposal=geometryProposal.moved.length?geometryProposal:proposePlacement(selected.route,original,selected.checks,direction);
         if(proposal.moved.length) {
@@ -1929,9 +2079,9 @@
       if(wp.street) {
         const lock=document.createElement('label');lock.className='wp-lock';
         const box=document.createElement('input');box.type='checkbox';box.checked=!wp.autoPlace;
-        box.disabled=idx===0 || idx===waypoints.length-1;
+        box.disabled=false;
         box.addEventListener('change',()=>{wp.autoPlace=!box.checked;if(box.checked)smartMovedIds.delete(wp.id);if(routeState==='pending')refreshAll(false);});
-        lock.append(box,document.createTextNode(box.disabled?'Start/finish fixed':(smartMovedIds.has(wp.id)?'Optimised · lock position':'Lock position')));
+        lock.append(box,document.createTextNode((idx===0||idx===waypoints.length-1)?'Lock ID boundary position':(smartMovedIds.has(wp.id)?'Optimised · lock position':'Lock position')));
         body.appendChild(lock);
       }
       if (bulkBusy) item.querySelectorAll('button, input').forEach(el => el.disabled = true);
@@ -2046,6 +2196,7 @@
       return false;
     }
     if(structuredActive && bulkRows.some(r=>!r.id)) {alert('Resolve all source roads before exporting an ID route.');return false;}
+    if(structuredActive && instructionChecks.some(c=>c.state==='conflict')){alert('Resolve mapped turn conflicts before exporting this ID route.');return false;}
     if(structuredActive && !confirm('Check the precise Start ID and End ID pin locations and any unverified directions. Street names alone cannot identify the exact boundaries. Export this draft route?'))return false;
     if (instructionChecks.some(c=>c.state==='conflict') && !confirm('Some mapped turns conflict with your instructions. Export anyway?')) return false;
     return !bulkRows.some(r => !r.id) || confirm('Some stops are unresolved. Export an incomplete route anyway?');
@@ -2065,6 +2216,14 @@
     if(document.getElementById('routingMode').value==='fastest') document.getElementById('routingMode').value='instruction';
     document.getElementById('snapToRoads').checked=true;
     refreshAll(true,false,true);
+  });
+  document.getElementById('btnResolveConflicts').addEventListener('click',()=>{
+    if(bulkBusy)return;
+    if(waypoints.length<2)return alert('Add at least two waypoints.');
+    if(structuredActive&&bulkRows.some(r=>!r.id))return alert('Resolve missing roads before attempting automatic conflict correction.');
+    document.getElementById('routingMode').value='instruction';
+    document.getElementById('snapToRoads').checked=true;
+    refreshAll(true,false,'conflicts');
   });
   document.getElementById('btnUndoSmart').addEventListener('click',()=>{
     if(bulkBusy)return;
