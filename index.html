@@ -468,6 +468,14 @@
     .wp-note { margin-top:5px; font-size:0.78rem !important; }
     .wp-lock { margin-top:4px; font-size:0.72rem; display:flex; gap:5px; align-items:center; }
     .wp-lock input { width:auto; }
+        .structured-help {font-size:.77rem;color:var(--muted);overflow-wrap:anywhere;}
+    .structured-preview {margin-top:10px;font-size:.77rem;overflow-wrap:anywhere;}
+    .structured-preview table {width:100%;border-collapse:collapse;table-layout:fixed;}
+    .structured-preview th,.structured-preview td {padding:5px 3px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top;}
+    .structured-preview th:first-child {width:9%;}
+    .structured-preview th:nth-child(2) {width:43%;}
+    .structured-error {color:var(--danger);}
+    .structured-warning {color:#92400e;}
     </style>
 </head>
 <body>
@@ -475,7 +483,7 @@
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1 · v1.3 beta</span>
+    <span class="badge">GPX 1.1 · v1.4 beta</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -491,13 +499,28 @@
     <div class="card">
       <h2>Add Waypoints</h2>
       <div class="tabs">
-        <button class="tab-btn active" data-tab="tab-street" type="button">Street Search</button>
+        <button class="tab-btn active" data-tab="tab-structured" type="button">ID Route Import</button>
+        <button class="tab-btn" data-tab="tab-street" type="button">Street Search</button>
         <button class="tab-btn" data-tab="tab-bulk-streets" type="button">Bulk Streets</button>
         <button class="tab-btn" data-tab="tab-coords" type="button">Coordinates</button>
       </div>
 
+      <!-- Structured independent-driving import -->
+      <div id="tab-structured" class="tab-panel active">
+        <div class="field">
+          <label for="structuredInput">Paste independent-driving section from Copilot</label>
+          <textarea id="structuredInput" placeholder="Road A | Road A, Town | T/L left | START_ID&#10;Road B | Road B, Town | R/A 2nd exit |&#10;Road C | Road C, Town | | END_ID"></textarea>
+        </div>
+        <p class="structured-help">Four fields: <code>Road | Search address | Direction | Marker</code>. Directions describe leaving the current road. The final direction is excluded. Only import routes authorised for external processing.</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn" id="btnPreviewStructured">Validate &amp; preview</button>
+          <button type="button" class="btn btn-primary" id="btnImportStructured">Import ID route</button>
+        </div>
+        <div id="structuredPreview" class="structured-preview" role="status"></div>
+      </div>
+
       <!-- Tab 1: Single Street & Town Search -->
-      <div id="tab-street" class="tab-panel active">
+      <div id="tab-street" class="tab-panel">
         <div class="field">
           <label for="streetQuery">Street Name &amp; Town</label>
           <input type="text" id="streetQuery" placeholder="e.g. Waterside Drive, Slough" autocomplete="off" />
@@ -535,11 +558,7 @@
         <button class="btn btn-primary" id="btnProcessBulkStreets" type="button" style="width:100%;">
           Geocode &amp; Add All Stops
         </button>
-        <div class="progress-wrap" id="bulkProgressWrap">
-          <div id="bulkProgressText">Processing 0 of 0...</div>
-          <div class="progress-bar"><div class="progress-fill" id="bulkProgressFill"></div></div>
-        </div>
-        <div class="error-box" id="bulkErrors"></div>
+
       </div>
 
       <!-- Tab 3: Coordinates / Raw Text -->
@@ -552,6 +571,14 @@
           Add Coordinates
         </button>
       </div>
+    </div>
+
+    <div class="card" id="importResults" hidden>
+        <div class="progress-wrap" id="bulkProgressWrap">
+          <div id="bulkProgressText">Processing 0 of 0...</div>
+          <div class="progress-bar"><div class="progress-fill" id="bulkProgressFill"></div></div>
+        </div>
+        <div class="error-box" id="bulkErrors"></div>
     </div>
 
     <!-- Route & GPX Options -->
@@ -653,6 +680,7 @@
   let bulkAnchor = 0;
   let bulkBusy = false;
   let manualRow = null;
+  let structuredActive = false;
   let instructionChecks = [];
   let smartUndo = [];
   let smartMovedIds = new Set();
@@ -838,6 +866,7 @@
       }
 
       if (bulkBusy) return alert('Wait until the bulk import finishes.');
+      if (structuredActive) return alert('Clear the ID route before adding generic street stops. Use the existing pins or unresolved-stop placement instead.');
       if (!validCoordinates(Number(match.lat), Number(match.lon))) throw new Error('Invalid coordinates returned');
       const name = customLabel || formatPlaceName(match, query);
       addWaypoint({
@@ -871,11 +900,102 @@
 
   function setBulkBusy(busy) {
     bulkBusy = busy;
-    ['btnProcessBulkStreets','btnSearchAdd','btnFindMatches','btnParseCoords','btnClearAll','btnLoadSample'].forEach(id => {
+    ['btnProcessBulkStreets','btnSearchAdd','btnFindMatches','btnParseCoords','btnClearAll','btnLoadSample','btnPreviewStructured','btnImportStructured','routingMode','noteDirection'].forEach(id => {
       document.getElementById(id).disabled = busy;
     });
     bulkInput.disabled = busy;
+    document.getElementById('structuredInput').disabled=busy;
+    document.getElementById('noteDirection').disabled=busy || structuredActive;
   }
+
+  // Structured import accepts literal source abbreviations, not examiner advice.
+  function normalizeInstruction(note) {
+    return String(note || '').trim()
+      .replace(/\bT\s*\/\s*L\b/gi,'traffic lights')
+      .replace(/\bR\s*\/\s*A\b/gi,'roundabout')
+      .replace(/\bE\s*\.?\s*O\s*\.?\s*R\b/gi,'end of road')
+      .replace(/^\s*becomes\b/i,'road becomes next road')
+      .replace(/\b(\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+(left|right)\b/gi,'$1 road on the $2')
+      .replace(/\broundabout\s+ahead\b/gi,'roundabout continue ahead');
+  }
+
+  function parseStructured(raw) {
+    const lines=String(raw || '').split(/\r?\n/).map((l,i)=>({line:l.trim(),number:i+1}))
+      .filter(x=>x.line && !/^```(?:\w+)?$/.test(x.line));
+    const errors=[],warnings=[];
+    const rows=lines.map(({line,number},i)=>{
+      const parts=line.split('|').map(x=>x.trim());
+      if(parts.length!==4)errors.push('Line '+number+': expected exactly four pipe-separated fields.');
+      const [name='',query='',note='',rawMarker='']=parts;
+      const marker=rawMarker.toUpperCase();
+      if(!name||!query)errors.push('Line '+number+': road name and search address are required.');
+      if(marker && !['START_ID','END_ID'].includes(marker))errors.push('Line '+number+': invalid marker; use START_ID or END_ID.');
+      return {name,query,note,marker,sourceIndex:i,id:null,error:''};
+    });
+    if(rows.length<2)errors.push('At least two road entries are needed.');
+    if(rows.length>20)errors.push('This public geocoder supports only small occasional batches of up to 20 entries in this app.');
+    if(rows.filter(r=>r.marker==='START_ID').length!==1 || rows[0]?.marker!=='START_ID')
+      errors.push('Exactly one START_ID is required on the first road.');
+    if(rows.filter(r=>r.marker==='END_ID').length!==1 || rows[rows.length-1]?.marker!=='END_ID')
+      errors.push('Exactly one END_ID is required on the final road.');
+    rows.forEach((r,i)=>{
+      if(i<rows.length-1 && !r.note)warnings.push('Road '+(i+1)+': direction missing; review the source.');
+      if(i>0 && normalRoad(r.name)===normalRoad(rows[i-1].name))
+        warnings.push('Road '+(i+1)+': repeated road retained; distinct locations may require manual placement.');
+    });
+    if(rows.length && rows[rows.length-1].note) {
+      warnings.push('The END_ID row direction is ignored because it leaves the independent-driving section.');
+      rows[rows.length-1].note='';
+    }
+    return {rows,errors,warnings};
+  }
+
+  function showStructuredPreview(result) {
+    const el=document.getElementById('structuredPreview');
+    el.replaceChildren();
+    function message(value,cls) {const p=document.createElement('p');p.className=cls;p.textContent=value;el.appendChild(p);}
+    result.errors.forEach(e=>message(e,'structured-error'));
+    result.warnings.forEach(w=>message(w,'structured-warning'));
+    if(result.errors.length)return;
+    message(result.rows.length+' roads between START_ID and END_ID. Check the sequence before import.','');
+    const table=document.createElement('table');
+    const head=document.createElement('tr');
+    ['#','Current road','Direction → next road'].forEach(x=>{const th=document.createElement('th');th.textContent=x;head.appendChild(th)});
+    table.appendChild(head);
+    result.rows.forEach((r,i)=>{
+      const tr=document.createElement('tr');
+      const next=result.rows[i+1];
+      [String(i+1),r.name+(r.marker?' ['+r.marker+']':''),next?(r.note||'Not specified')+' → '+next.name:'End of ID'].forEach(x=>{
+        const td=document.createElement('td');td.textContent=x;tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    });
+    el.appendChild(table);
+  }
+
+  document.getElementById('structuredInput').addEventListener('input',()=>document.getElementById('structuredPreview').replaceChildren());
+  document.getElementById('btnPreviewStructured').addEventListener('click',()=>{
+    showStructuredPreview(parseStructured(document.getElementById('structuredInput').value));
+  });
+  document.getElementById('btnImportStructured').addEventListener('click',()=>{
+    if(bulkBusy)return;
+    const result=parseStructured(document.getElementById('structuredInput').value);
+    showStructuredPreview(result);
+    if(result.errors.length)return;
+    if(waypoints.length && !confirm('Replace the existing route with this independent-driving section?'))return;
+    resetBulkState();
+    structuredActive=true;
+    waypoints=[];
+    smartUndo=[];smartMovedIds.clear();document.getElementById('btnUndoSmart').disabled=true;
+    document.getElementById('noteDirection').value='leave';
+    document.getElementById('noteDirection').disabled=true;
+    document.getElementById('routingMode').value='instruction';
+    document.getElementById('snapToRoads').checked=true;
+    bulkAnchor=0;
+    bulkRows=result.rows;
+    bulkProgressFill.style.width='0%';
+    processBulkRows(bulkRows);
+  });
 
   function parseBulkRow(line) {
     const parts = line.split('|').map(p => p.trim());
@@ -900,7 +1020,7 @@
     if (position === -1) position = Math.min(bulkAnchor, waypoints.length);
     row.id = crypto.randomUUID();
     row.error = '';
-    waypoints.splice(position, 0, { id: row.id, name: row.name || name || row.query, lat, lon, desc: row.note || desc || '', instruction: row.note, street: street || row.query.split(',')[0], autoPlace });
+    waypoints.splice(position, 0, { id: row.id, name: row.name || name || row.query, lat, lon, desc: row.note || (structuredActive ? '' : desc || ''), instruction: row.note, street: street || row.query.split(',')[0], autoPlace, marker: row.marker || '', sourceIndex: row.sourceIndex });
   }
 
   function showBulkErrors() {
@@ -950,6 +1070,7 @@
     document.getElementById('map').style.cursor = '';
     setBulkBusy(true);
     bulkErrorBox.style.display = 'none';
+    document.getElementById('importResults').hidden=false;
     document.getElementById('bulkProgressWrap').style.display = 'block';
     // Cancel an old road request and show the existing pins before importing.
     refreshAll(false, true);
@@ -991,6 +1112,9 @@
 
   function resetBulkState() {
     bulkRows = [];
+    structuredActive=false;
+    document.getElementById('noteDirection').disabled=false;
+    document.getElementById('importResults').hidden=true;
     manualRow = null;
     document.getElementById('map').style.cursor = '';
     bulkErrorBox.style.display = 'none';
@@ -1002,6 +1126,7 @@
     const lines = bulkInput.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (!lines.length) return alert('Paste at least one street and town.');
     if (lines.length > 20) return alert('For occasional small lookups, use at most 20 streets. For larger or regular batches, use a dedicated geocoding provider.');
+    if (structuredActive) return alert('Clear the current ID route before starting a generic bulk import.');
     if (bulkRows.some(row => !row.id) && !confirm('Start a new batch and discard unresolved entries from the previous batch?')) return;
     resetBulkState();
     bulkAnchor = waypoints.length;
@@ -1015,6 +1140,7 @@
   document.getElementById('btnParseCoords').addEventListener('click', async () => {
     const raw = document.getElementById('bulkCoordsInput').value.trim();
     if (!raw || bulkBusy) return;
+    if(structuredActive)return alert('Clear the ID route before importing generic coordinates.');
     const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     let added = 0;
 
@@ -1060,6 +1186,7 @@
   // Map Click -> Add & Reverse Geocode
   map.on('click', async (e) => {
     if (bulkBusy) return;
+    if(structuredActive && !manualRow) return;
     const { lat, lng } = e.latlng;
     if (manualRow) {
       const row = manualRow;
@@ -1119,7 +1246,7 @@
   }
 
   function parseInstruction(note) {
-    const t = String(note || '').toLowerCase();
+    const t = normalizeInstruction(note).toLowerCase();
     const sides = [...t.matchAll(/\b(left|right)\b/g)].map(m => m[1]);
     const side = new Set(sides).size === 1 ? sides[0] : '';
     const exit = t.match(/\b(\d+)(?:st|nd|rd|th)?\s+exit\b|\bexit\s+(\d+)\b|\b(first|second|third|fourth|fifth|sixth)\s+exit\b/);
@@ -1129,7 +1256,7 @@
     const numberedRoad = /\b(?:\d+(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth|next)\s+(?:road|turn|turning|junction)\b/.test(t);
     const lights = /\b(?:traffic lights|traffic signals|at the lights|at lights)\b/.test(t);
     const endRoad = /\bend of (?:the )?road\b/.test(t);
-    const straight = !side && /\b(?:straight(?: ahead)?|continue ahead)\b/.test(t);
+    const straight = !side && /\b(?:straight(?: ahead)?|continue ahead|ahead)\b/.test(t);
     const continuity = /\b(?:road becomes|continue road|road changes)\b/.test(t);
     const complex = new Set(sides).size > 1 || /\b(?:then|followed by)\b/.test(t);
     return {side, exitNo, roundabout, numberedRoad, lights, endRoad, straight, continuity, complex,
@@ -1166,11 +1293,12 @@
     const unknown = [];
     if (instruction.numberedRoad) unknown.push('side-road count');
     if (instruction.lights) unknown.push('traffic lights');
-    if (instruction.continuity) unknown.push('road-name continuity');
+    if (instruction.continuity && !['new name','continue'].includes(m.type)) unknown.push('road-name continuity');
+    if (instruction.continuity && /left|right|uturn/.test(modifier)) unknown.push('continuous road alignment');
     if (instruction.endRoad && m.type !== 'end of road') unknown.push('end-of-road junction');
     if (instruction.roundabout && !circle && exit == null) unknown.push('roundabout');
     if (instruction.exitNo !== null && exit == null) unknown.push('exit number');
-    if (instruction.side && (instruction.roundabout || !modifier.includes(instruction.side))) unknown.push('turn direction');
+    if (instruction.side && !modifier.includes(instruction.side)) unknown.push('turn direction');
     if (instruction.straight && modifier !== 'straight') unknown.push('straight ahead');
     if (unknown.length) return {state:'uncertain',text:'Review: '+unknown.join(', ')+' not verified'+(modifier ? ' (mapped '+modifier+')' : '')};
     return {state:'matched',text:'Mapped '+(exit != null ? 'exit '+exit : modifier || m.type || 'junction')};
@@ -1186,6 +1314,12 @@
       const target = direction === 'leave' ? i+1 : i;
       if (target < 1 || target >= points.length || !points[target].street) {
         checks[i]={state:'uncertain',text:'No named destination or preceding leg for this instruction'};continue;
+      }
+      if (structuredActive && (points[target].sourceIndex !== points[target-1].sourceIndex+1)) {
+        checks[i]={state:'uncertain',text:'An intervening source road is unresolved or out of sequence'};continue;
+      }
+      if (streetMatches(points[target-1].street, points[target].street)) {
+        checks[i]={state:'uncertain',text:'Repeated road name; verify distinct junction locations manually'};continue;
       }
       const entries = stepEntries(route.legs?.[target-1], points[target].street);
       if (entries.length !== 1) {
@@ -1238,7 +1372,7 @@
     const moved=[];
     for(let i=1;i<points.length-1;i++) {
       const w=points[i];
-      if(!w.autoPlace || !w.street || streetMatches(points[i-1].street,w.street) ||
+      if(!w.autoPlace || w.marker || !w.street || (structuredActive && (w.sourceIndex!==points[i-1].sourceIndex+1 || points[i+1].sourceIndex!==w.sourceIndex+1)) || streetMatches(points[i-1].street,w.street) ||
         streetMatches(points[i+1].street,w.street)) continue;
       const check=checks[direction==='leave'?i-1:i];
       if(check?.state==='conflict') continue;
@@ -1278,7 +1412,7 @@
     const controller=new AbortController();
     routingController=controller;
     const mode=document.getElementById('routingMode').value;
-    const direction=document.getElementById('noteDirection').value;
+    const direction=structuredActive?'leave':document.getElementById('noteDirection').value;
     const summary=document.getElementById('smartSummary');
     const original=waypoints.map(w=>({...w}));
     let selected;
@@ -1433,8 +1567,16 @@
       note.type='text';note.className='wp-note';note.placeholder='Turn instruction (optional)';
       note.value=wp.instruction || '';
       note.setAttribute('aria-label','Turn instruction');
+      note.disabled=wp.marker==='END_ID';
       note.addEventListener('change',()=>{wp.instruction=note.value.trim();wp.desc=wp.instruction;refreshAll(false);});
       body.appendChild(note);
+      if(wp.marker) {
+        const tag=document.createElement('div');tag.className='wp-check uncertain';
+        tag.textContent=wp.marker==='START_ID'?'Start ID · verify exact start position':'End ID · verify exact finish position';body.appendChild(tag);
+      }
+      if(structuredActive && idx>0 && streetMatches(waypoints[idx-1].street,wp.street)) {
+        const tag=document.createElement('div');tag.className='wp-check uncertain';tag.textContent='Repeated road: check pin locations';body.appendChild(tag);
+      }
       const check=instructionChecks[idx];
       if(check && check.state!=='none') {
         const status=document.createElement('div');
@@ -1453,6 +1595,7 @@
         body.appendChild(lock);
       }
       if (bulkBusy) item.querySelectorAll('button, input').forEach(el => el.disabled = true);
+      if(structuredActive) {item.querySelector('[data-act="up"]').disabled=true;item.querySelector('[data-act="down"]').disabled=true;}
       const titleInput = item.querySelector('.wp-title-input');
       titleInput.addEventListener('change', () => {
         wp.name = titleInput.value.trim() || `Stop ${idx + 1}`;
@@ -1461,13 +1604,13 @@
       });
 
       item.querySelector('[data-act="up"]').addEventListener('click', () => {
-        if (idx === 0) return;
+        if (structuredActive || idx === 0) return;
         [waypoints[idx - 1], waypoints[idx]] = [waypoints[idx], waypoints[idx - 1]];
         refreshAll(false);
       });
 
       item.querySelector('[data-act="down"]').addEventListener('click', () => {
-        if (idx === waypoints.length - 1) return;
+        if (structuredActive || idx === waypoints.length - 1) return;
         [waypoints[idx + 1], waypoints[idx]] = [waypoints[idx], waypoints[idx + 1]];
         refreshAll(false);
       });
@@ -1562,6 +1705,7 @@
         'No road track is available. Retry routing, untick Include full road track, or explicitly switch off Snap route to driving roads for a straight-line track.');
       return false;
     }
+    if(structuredActive && !confirm('Check the precise Start ID and End ID pin locations and any unverified directions. Street names alone cannot identify the exact boundaries. Export this draft route?'))return false;
     if (instructionChecks.some(c=>c.state==='conflict') && !confirm('Some mapped turns conflict with your instructions. Export anyway?')) return false;
     return !bulkRows.some(r => !r.id) || confirm('Some stops are unresolved. Export an incomplete route anyway?');
   }
