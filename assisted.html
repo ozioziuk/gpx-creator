@@ -3,19 +3,19 @@
 <title>GPX Creator | Assisted route builder</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <style>
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:#f3f5f8;color:#182337}header{background:white;border-bottom:1px solid #dce3ec;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:19px;margin:0}h2{font-size:15px;margin:0 0 8px}p{margin:8px 0}.small{font-size:12px;color:#54647a}a{color:#245bc3}main{padding:12px;display:grid;grid-template-columns:minmax(270px,340px) minmax(0,1fr);gap:12px;align-items:start}.card{background:white;border:1px solid #dce3ec;border-radius:10px;padding:12px;min-width:0}textarea,input,button{font:inherit}textarea,input[type=text]{width:100%;padding:9px;border:1px solid #bac7d8;border-radius:6px}textarea{height:190px;resize:vertical}button{border:1px solid #bfccdb;background:white;border-radius:6px;padding:9px 12px;color:inherit;cursor:pointer;font-weight:600}button.primary{background:#245bc3;color:white;border-color:#245bc3}button:disabled{opacity:.45;cursor:default}button:focus-visible{outline:2px solid #245bc3;outline-offset:2px}.buttons{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}#map{height:clamp(360px,76dvh,1100px);border-radius:7px}#status{background:#f0f5ff;padding:10px;border-left:3px solid #245bc3;border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere;margin:9px 0}#status.warn{background:#fff8ed;border-color:#b45309}#current{font-size:16px;font-weight:650;overflow-wrap:anywhere;margin:10px 0}#list{max-height:35vh;overflow:auto;margin-top:8px}.row{border-bottom:1px solid #e3e8ef;padding:7px 2px;font-size:12px;overflow-wrap:anywhere}.row.done{color:#047857}.row.active{font-weight:700;color:#245bc3}.row.pending{color:#65758a}.dot{height:24px;width:24px;background:#245bc3;border:2px solid white;border-radius:50%;color:white;text-align:center;line-height:20px;font-weight:700}.dot.preview{background:#b45309}.dot.start{background:#475569}.maphead{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}.maphead h2{margin:0}.maplegend{font-size:12px;color:#54647a;margin-top:7px}.warn{color:#8a430b}[hidden]{display:none!important}@media(max-width:760px){main{display:flex;flex-direction:column}.card{width:100%}#map{height:55dvh;min-height:300px}#list{max-height:24vh}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:#f3f5f8;color:#182337}header{background:white;border-bottom:1px solid #dce3ec;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:19px;margin:0}h2{font-size:15px;margin:0 0 8px}p{margin:8px 0}.small{font-size:12px;color:#54647a}a{color:#245bc3}main{padding:12px;display:grid;grid-template-columns:minmax(270px,340px) minmax(0,1fr);gap:12px;align-items:start}.card{background:white;border:1px solid #dce3ec;border-radius:10px;padding:12px;min-width:0}textarea,input,button{font:inherit}textarea,input[type=text]{width:100%;padding:9px;border:1px solid #bac7d8;border-radius:6px}textarea{height:190px;resize:vertical}button{border:1px solid #bfccdb;background:white;border-radius:6px;padding:9px 12px;color:inherit;cursor:pointer;font-weight:600}button.primary{background:#245bc3;color:white;border-color:#245bc3}button:disabled{opacity:.45;cursor:default}button:focus-visible{outline:2px solid #245bc3;outline-offset:2px}.buttons{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}#map{height:clamp(360px,76dvh,1100px);border-radius:7px}#status{background:#f0f5ff;padding:10px;border-left:3px solid #245bc3;border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere;margin:9px 0}#status.warn{background:#fff8ed;border-color:#b45309}#current{font-size:16px;font-weight:650;overflow-wrap:anywhere;margin:10px 0}#list{max-height:35vh;overflow:auto;margin-top:8px}.row{border-bottom:1px solid #e3e8ef;padding:7px 2px;font-size:12px;overflow-wrap:anywhere}.row.done{color:#047857}.row.active{font-weight:700;color:#245bc3}.row.pending{color:#65758a}.dot{height:30px;width:30px;background:#245bc3;border:2px solid white;border-radius:50%;color:white;text-align:center;line-height:26px;font-weight:700;cursor:grab;touch-action:none}.leaflet-dragging .dot{cursor:grabbing}.dot.preview{background:#b45309}.dot.start{background:#475569}.maphead{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}.maphead h2{margin:0}.maplegend{font-size:12px;color:#54647a;margin-top:7px}.warn{color:#8a430b}[hidden]{display:none!important}@media(max-width:760px){main{display:flex;flex-direction:column}.card{width:100%}#map{height:55dvh;min-height:300px}#list{max-height:24vh}}
 </style></head><body>
-<header><h1>GPX Creator · Assisted builder <small style="font-weight:400;color:#64748b">v3.1 pilot</small></h1><a href="./index.html">Previous version</a></header>
+<header><h1>GPX Creator · Assisted builder <small style="font-weight:400;color:#64748b">v3.2 pilot</small></h1><a href="./index.html">Previous version</a></header>
 <main><section class="card"><div id="setup"><h2>1. Paste route instructions</h2><textarea id="input" placeholder="Oak Road > LEFT > Station Road&#10;Station Road > RIGHT > Mill Lane"></textarea><p class="small">One road transition per line. First road = start; last road = finish. No datasets or area settings.</p>
 <label class="small"><input id="permission" type="checkbox"> I am using authorised data with external map, street-search and routing services.</label>
 <div class="buttons"><button id="begin" class="primary">Start route</button></div></div>
 <div id="working" hidden><h2>2. Build the route</h2><div id="progress">0 / 0 confirmed</div><div id="current"></div>
-<div class="buttons"><button id="accept" class="primary" disabled>Accept &amp; next</button><button id="undo" disabled>Undo last</button><button id="suggest" disabled>Suggest again</button></div>
-<p class="small">If the orange suggestion is wrong, click the road just beyond the correct turn. You can accept a manually selected road connection after reviewing it, even when its mapped name or turn label differs. Accepted blue sections stay unchanged.</p>
+<div class="buttons"><button id="accept" class="primary" disabled>Accept &amp; next</button><button id="undo" disabled>Undo last</button><button id="suggest" disabled>Suggest again</button><button id="removeStart" hidden>Remove start</button><button id="cancelEdit" hidden>Cancel edit</button></div>
+<p class="small">Drag the S pin to move the start, or drag any numbered pin to adjust that connection. Click the road to suggest the next section. Editing an accepted pin reopens that section and later ones; earlier blue sections stay unchanged.</p>
 <div id="list"></div><div class="buttons"><button id="reset">Start over</button></div>
 <div id="exportBox" hidden><h2>3. Download</h2><label for="routeName" class="small">File name</label><input id="routeName" type="text" value="Practice route"><div class="buttons"><button id="download" class="primary">Download GPX</button></div></div></div>
 <div id="status" role="status" aria-live="polite">Initialising map…</div><p class="small">Occasional practice only. Suggestions use public Photon and OSRM services; street names and coordinates are sent to them. No routes are saved or uploaded to GitHub by this page. Check exact start, finish and all manoeuvres before use.</p></section>
-<section class="card"><div class="maphead"><h2>Route map</h2><button id="fit">Fit route</button></div><div id="map"></div><div class="maplegend">Blue = confirmed journey · Orange = suggested section · S = selected start</div></section></main>
+<section class="card"><div class="maphead"><h2>Route map</h2><button id="fit">Fit route</button></div><div id="map"></div><div class="maplegend">Blue = confirmed journey · Orange = suggested section · S = start · Drag pins to adjust</div></section></main>
 <script>
 const Assisted=(()=>{
  const key=s=>String(s||'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -174,21 +174,55 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy
 const confirmed=L.polyline([],{color:'#245bc3',weight:6}).addTo(map);
 const proposed=L.polyline([],{color:'#b45309',weight:6,dashArray:'9 7'}).addTo(map);
 const pins=L.layerGroup().addTo(map);
-let edges=[],segments=[],start=null,preview=null,active=false,controller=null,revision=0,busy=false;
+let edges=[],segments=[],start=null,preview=null,active=false,controller=null,revision=0,busy=false,editBackup=null;
 const ll=p=>[p[1],p[0]],pos=e=>[e.latlng.lng,e.latlng.lat],at=()=>segments.at(-1)?.end||start,heading=()=>segments.at(-1)?.heading??null;
 function invalidate(){revision++;controller?.abort();controller=null;busy=false;preview=null}
-function pin(p,text,type){L.marker(ll(p),{icon:L.divIcon({className:'',html:'<div class="dot '+type+'">'+text+'</div>',iconSize:[24,24]})}).addTo(pins)}
+function pin(p,text,type,onMove,label){
+ const marker=L.marker(ll(p),{draggable:!!onMove,bubblingMouseEvents:false,autoPan:!!onMove,title:label,alt:label,
+  icon:L.divIcon({className:'',html:'<div class="dot '+type+'">'+text+'</div>',iconSize:[30,30],iconAnchor:[15,15]})}).addTo(pins);
+ if(onMove){
+  marker.on('dragstart',()=>{if(busy){invalidate();say('Moving waypoint…')}});
+  marker.on('dragend',()=>{const q=marker.getLatLng();onMove([q.lng,q.lat])});
+ }
+ return marker;
+}
+function saveEdit(){
+ editBackup={start,segments:segments.slice(),preview};
+}
+function changeStart(point=null){
+ if(!active||!start)return;
+ if(segments.length){
+  if(editBackup)return draw();
+  if(!confirm('Changing the start will reopen all '+segments.length+' confirmed connections. Your instructions will stay. Continue?')){draw();return}
+  saveEdit();
+ }
+ invalidate();segments=[];start=point;draw();
+ if(start){say('Start moved. Checking the first connection…');suggest()}
+ else say('Start removed. Click the map to choose a new start on '+edges[0].from+'.');
+}
+function editConfirmed(index,point){
+ if(!active||editBackup||!segments[index])return draw();
+ if(!confirm('Move waypoint '+(index+1)+'? This reopens '+(segments.length-index)+' confirmed connection(s). Earlier sections stay unchanged.')){draw();return}
+ saveEdit();invalidate();segments=segments.slice(0,index);draw();selectPoint(point);
+}
+function cancelEdit(){
+ if(!editBackup)return;
+ const original=editBackup;invalidate();editBackup=null;
+ start=original.start;segments=original.segments;preview=original.preview;draw();
+ say('Edit cancelled. Your previous confirmed journey is restored.');
+}
 function draw(){
  const i=segments.length,done=active&&i===edges.length&&edges.length>0;
  $('progress').textContent=i+' / '+edges.length+' connections confirmed';
  const edge=edges[i];$('current').textContent=!start?'Click the map to set the start on '+(edges[0]?.from||'the first road'):done?'Route complete':edge.from+' → '+edge.direction+' → '+edge.to;
- $('accept').disabled=!preview||busy||done;$('undo').disabled=!segments.length;$('suggest').disabled=!start||busy||done;$('exportBox').hidden=!done;
+ $('accept').disabled=!preview||busy||done;$('undo').disabled=!segments.length||!!editBackup;$('suggest').disabled=!start||busy||done;$('exportBox').hidden=!done||!!editBackup;
+ $('removeStart').hidden=!start||!!editBackup;$('cancelEdit').hidden=!editBackup;
  $('list').replaceChildren();
  edges.forEach((e,j)=>{const row=document.createElement('div');row.className='row '+(j<i?'done':j===i?'active':'pending');row.textContent=(j<i?'✓ ':j===i?'→ ':'')+(j+1)+'. '+e.from+' > '+e.note+' > '+e.to;if(j<i)row.addEventListener('click',()=>map.setView(ll(segments[j].end),17));$('list').append(row)});
- pins.clearLayers();if(start)pin(start,'S','start');
- segments.forEach((s,j)=>pin(s.end,j+1,''));
+ pins.clearLayers();if(start)pin(start,'S','start',(!editBackup||!segments.length)?changeStart:null,'Start position — drag to move');
+ segments.forEach((s,j)=>pin(s.end,j+1,'',editBackup?null:point=>editConfirmed(j,point),'Waypoint '+(j+1)+' — drag to edit'));
  confirmed.setLatLngs(Assisted.track(segments).map(ll));proposed.setLatLngs(preview?preview.path.map(ll):[]);
- if(preview)pin(preview.end,i+1,'preview');
+ if(preview)pin(preview.end,i+1,'preview',selectPoint,'Suggested waypoint — drag to adjust');
 }
 function focus(points){if(points.length)map.fitBounds(points.map(ll),{padding:[40,40],maxZoom:17})}
 function beginRequest(){invalidate();busy=true;controller=new AbortController();draw();return {rev:revision,signal:controller.signal}}
@@ -233,13 +267,13 @@ $('begin').addEventListener('click',()=>{
  const parsed=Assisted.parse($('input').value);
  if(parsed.errors.length)return say(parsed.errors.join('\n'),true);
  if(!$('permission').checked)return say('Confirm that the route is authorised for external processing first.',true);
- invalidate();edges=parsed.edges;segments=[];start=null;active=true;$('setup').hidden=true;$('working').hidden=false;
+ invalidate();editBackup=null;edges=parsed.edges;segments=[];start=null;active=true;$('setup').hidden=true;$('working').hidden=false;
  draw();say('Click the map at the exact starting position on '+edges[0].from+'.');
  requestAnimationFrame(()=>map.invalidateSize({pan:false}));
 });
-map.on('click',async e=>{
- if(!active||segments.length===edges.length)return;
- const point=pos(e);
+map.on('click',e=>selectPoint(pos(e)));
+async function selectPoint(point){
+ if(!active||segments.length===edges.length||!Assisted.valid(point))return;
  if(!start){start=point;draw();suggest();return}
  const req=beginRequest();say('Checking the connection to your selected point…');
  try{
@@ -248,22 +282,24 @@ map.on('click',async e=>{
   preview=r;focus(r.path);say(r.note+'. Review the orange line before accepting.',!r.verified);
  }catch(err){if(req.rev===revision)say('Could not route to this point: '+err.message+'. Try again when the service is available.',true)}
  finally{if(req.rev===revision){busy=false;controller=null;draw()}}
-});
+}
 $('accept').addEventListener('click',()=>{
  if(!preview||busy)return;
  if(!preview.verified&&!confirm((preview.manualOverride?'Automatic verification failed. Check the full orange line, including the turn, road and any detour. ':'This connection is not fully verified by the routing service. ')+'Accept this connection based on your own map review?'))return;
  const candidate=preview;
  try{Assisted.track([...segments,candidate])}catch(err){return say(err.message+' Choose a point that connects to the previous section.',true)}
- segments.push(candidate);invalidate();draw();
+ segments.push(candidate);editBackup=null;invalidate();draw();
  if(segments.length===edges.length){say('All connections confirmed by you. Check exact ID boundaries and GPX compatibility before exporting.');focus(Assisted.track(segments));return}
  suggest();
 });
-$('undo').addEventListener('click',()=>{if(!segments.length)return;invalidate();segments.pop();draw();say('Last connection removed. Earlier confirmed sections are unchanged. Suggest again or click the correct point.');map.setView(ll(at()),16)});
+$('removeStart').addEventListener('click',()=>changeStart(null));
+$('cancelEdit').addEventListener('click',cancelEdit);
+$('undo').addEventListener('click',()=>{if(!segments.length||editBackup)return;invalidate();segments.pop();draw();say('Last connection removed. Earlier confirmed sections are unchanged. Suggest again or click the correct point.');map.setView(ll(at()),16)});
 $('suggest').addEventListener('click',suggest);
-$('reset').addEventListener('click',()=>{if(!confirm('Clear the current route and return to the instructions?'))return;invalidate();segments=[];edges=[];start=null;active=false;$('setup').hidden=false;$('working').hidden=true;draw();say('Paste instructions and start a new route.')});
+$('reset').addEventListener('click',()=>{if(!confirm('Clear the current route and return to the instructions?'))return;invalidate();editBackup=null;segments=[];edges=[];start=null;active=false;$('setup').hidden=false;$('working').hidden=true;draw();say('Paste instructions and start a new route.')});
 $('fit').addEventListener('click',()=>focus([...Assisted.track(segments),...(preview?.path||[]),...(start?[start]:[])]));
 $('download').addEventListener('click',()=>{
- if(!active||!edges.length||segments.length!==edges.length||busy)return;
+ if(!active||!edges.length||segments.length!==edges.length||busy||editBackup)return;
  if(!confirm('Confirm all turns and exact start/end points have been reviewed. Export the GPX track?'))return;
  const points=Assisted.track(segments),name=$('routeName').value.trim()||'Practice route',esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
  const xml='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Assisted GPX Creator" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>'+esc(name)+'</name><trkseg>'+points.map(p=>'<trkpt lat="'+p[1]+'" lon="'+p[0]+'"/>').join('')+'</trkseg></trk></gpx>';
