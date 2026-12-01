@@ -468,7 +468,7 @@
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1</span>
+    <span class="badge">GPX 1.1 · v1.2</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -579,7 +579,7 @@
     <div class="card">
       <div class="map-toolbar">
         <span><strong>Interactive Map:</strong> Click anywhere on the map to add &amp; reverse-geocode a stop. Drag pins to adjust.</span>
-        <button class="btn btn-sm" id="btnFitBounds" type="button">Fit Route to Map</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-sm" id="btnRetryRouting" type="button">Retry road routing</button><button class="btn btn-sm" id="btnFitBounds" type="button">Fit Route to Map</button></div>
       </div>
       <div id="map"></div>
     </div>
@@ -591,7 +591,7 @@
       </h2>
       <div class="stats-bar">
         <div>Stops: <strong id="statStops">0</strong></div>
-        <div>Road Distance: <strong id="statDist">0.00 km (0.00 mi)</strong></div>
+        <div>Distance: <strong id="statDist">0.00 km (0.00 mi)</strong></div>
         <div>Est. Drive Time: <strong id="statTime">0 min</strong></div>
       </div>
       <div id="wpList" class="wp-list">
@@ -618,6 +618,13 @@
   let markersLayer = null;
   let routeLineLayer = null;
   let selectedSuggestion = null;
+  let routingRevision = 0;
+  let routingController = null;
+  let routeState = 'idle';
+  let bulkRows = [];
+  let bulkAnchor = 0;
+  let bulkBusy = false;
+  let manualRow = null;
 
   // Initialize Leaflet Map (Default centered on Slough / Thames Valley, UK)
   const map = L.map('map').setView([51.5105, -0.5950], 12);
@@ -649,6 +656,26 @@
     });
   });
 
+  // Bound network requests, including response-body reads.
+  async function fetchJson(url, options = {}, timeoutMs = 12000, controller = new AbortController()) {
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return await response.json();
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error('Request timed out or was cancelled');
+      if (err instanceof TypeError) throw new Error('Network request failed (connection or browser restriction)');
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function validCoordinates(lat, lon) {
+    return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+  }
+
   // Serialize geocoding requests in this page; cache repeated lookups for the session.
   let geocodeQueue = Promise.resolve();
   let nextGeocodeAt = 0;
@@ -658,10 +685,9 @@
       if (geocodeCache.has(url)) return geocodeCache.get(url);
       await new Promise(resolve => setTimeout(resolve, Math.max(0, nextGeocodeAt - Date.now())));
       nextGeocodeAt = Date.now() + 1100;
-      const response = await fetch(url, { headers: { 'Accept-Language': 'en-GB,en' } });
-      if (!response.ok) throw new Error('Geocoding service unavailable');
-      const data = await response.json();
-      geocodeCache.set(url, data);
+      const data = await fetchJson(url, { headers: { 'Accept-Language': 'en-GB,en' } });
+      // Do not cache empty results; they can be retried.
+      if (!Array.isArray(data) || data.length) geocodeCache.set(url, data);
       return data;
     });
     geocodeQueue = job.catch(() => {});
@@ -780,6 +806,8 @@
         match = results[0];
       }
 
+      if (bulkBusy) return alert('Wait until the bulk import finishes.');
+      if (!validCoordinates(Number(match.lat), Number(match.lon))) throw new Error('Invalid coordinates returned');
       const name = customLabel || formatPlaceName(match, query);
       addWaypoint({
         name,
@@ -801,82 +829,158 @@
     }
   });
 
-  // Bulk Street Processing
-  document.getElementById('btnProcessBulkStreets').addEventListener('click', async () => {
-    const raw = document.getElementById('bulkStreetsInput').value.trim();
-    if (!raw) return alert('Paste at least one street and town.');
+  // Bulk Street Processing: keep successful rows visible and unresolved rows recoverable.
+  const bulkInput = document.getElementById('bulkStreetsInput');
+  const bulkErrorBox = document.getElementById('bulkErrors');
+  const bulkProgressText = document.getElementById('bulkProgressText');
+  const bulkProgressFill = document.getElementById('bulkProgressFill');
 
-    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (lines.length > 20) return alert('For occasional small lookups, use at most 20 streets. For larger or regular batches, use a dedicated geocoding provider.');
-    const btn = document.getElementById('btnProcessBulkStreets');
-    const progWrap = document.getElementById('bulkProgressWrap');
-    const progText = document.getElementById('bulkProgressText');
-    const progFill = document.getElementById('bulkProgressFill');
-    const errBox = document.getElementById('bulkErrors');
+  function setBulkBusy(busy) {
+    bulkBusy = busy;
+    ['btnProcessBulkStreets','btnSearchAdd','btnFindMatches','btnParseCoords','btnClearAll','btnLoadSample'].forEach(id => {
+      document.getElementById(id).disabled = busy;
+    });
+    bulkInput.disabled = busy;
+  }
 
-    btn.disabled = true;
-    progWrap.style.display = 'block';
-    errBox.style.display = 'none';
-    errBox.innerHTML = '';
+  function parseBulkRow(line) {
+    const parts = line.split('|').map(p => p.trim());
+    return { name: parts.length > 1 ? parts[0] : '', query: parts.length > 1 ? parts[1] : parts[0],
+      note: parts.slice(2).join(' | '), id: null, error: '' };
+  }
 
-    const failed = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      progText.textContent = `Geocoding ${i + 1} of ${lines.length}...`;
-      progFill.style.width = `${Math.round(((i + 1) / lines.length) * 100)}%`;
-
-      let customName = '';
-      let addressQuery = lines[i];
-      let note = '';
-
-      if (lines[i].includes('|')) {
-        const parts = lines[i].split('|').map(p => p.trim());
-        customName = parts[0] || '';
-        addressQuery = parts[1] || '';
-        note = parts[2] || '';
+  function insertBulkWaypoint(row, lat, lon, name, desc) {
+    if (!validCoordinates(lat, lon)) throw new Error('Invalid coordinates returned');
+    const index = bulkRows.indexOf(row);
+    let position = -1;
+    for (let i = index + 1; i < bulkRows.length; i++) {
+      position = waypoints.findIndex(w => w.id === bulkRows[i].id);
+      if (position !== -1) break;
+    }
+    if (position === -1) {
+      for (let i = index - 1; i >= 0; i--) {
+        const previous = waypoints.findIndex(w => w.id === bulkRows[i].id);
+        if (previous !== -1) { position = previous + 1; break; }
       }
+    }
+    if (position === -1) position = Math.min(bulkAnchor, waypoints.length);
+    row.id = crypto.randomUUID();
+    row.error = '';
+    waypoints.splice(position, 0, { id: row.id, name: row.name || name || row.query, lat, lon, desc: row.note || desc || '' });
+  }
 
-      try {
-        const results = await geocodeAddress(addressQuery);
-        if (results && results.length > 0) {
+  function showBulkErrors() {
+    const unresolved = bulkRows.filter(row => !row.id && row.error);
+    bulkErrorBox.replaceChildren();
+    bulkErrorBox.style.display = unresolved.length ? 'block' : 'none';
+    if (!unresolved.length) return;
+    const heading = document.createElement('strong');
+    heading.textContent = 'Unresolved stops (' + unresolved.length + '). Edit the address or place it manually.';
+    bulkErrorBox.appendChild(heading);
+    unresolved.forEach(row => {
+      const item = document.createElement('div');
+      item.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px solid #fecaca';
+      const title = document.createElement('div');
+      title.textContent = 'Stop ' + (bulkRows.indexOf(row) + 1) + ': ' + (row.name || row.query);
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = row.query;
+      input.setAttribute('aria-label', 'Correct street address');
+      input.addEventListener('input', () => { row.query = input.value.trim(); });
+      const reason = document.createElement('div');
+      reason.textContent = row.error;
+      const manual = document.createElement('button');
+      manual.type = 'button'; manual.className = 'btn btn-sm';
+      manual.style.marginTop = '5px';
+      manual.textContent = manualRow === row ? 'Cancel map placement' : 'Place on map';
+      manual.addEventListener('click', () => {
+        manualRow = manualRow === row ? null : row;
+        document.getElementById('map').style.cursor = manualRow ? 'crosshair' : '';
+        showBulkErrors();
+        if (manualRow) document.getElementById('map').scrollIntoView({ block: 'nearest' });
+      });
+      item.append(title, input, reason, manual);
+      bulkErrorBox.appendChild(item);
+    });
+    const retry = document.createElement('button');
+    retry.type = 'button'; retry.className = 'btn btn-primary btn-sm';
+    retry.style.marginTop = '10px';
+    retry.textContent = 'Retry unresolved stops';
+    retry.addEventListener('click', () => processBulkRows(unresolved));
+    bulkErrorBox.appendChild(retry);
+  }
+
+  async function processBulkRows(rows) {
+    if (bulkBusy || !rows.length) return;
+    manualRow = null;
+    document.getElementById('map').style.cursor = '';
+    setBulkBusy(true);
+    bulkErrorBox.style.display = 'none';
+    document.getElementById('bulkProgressWrap').style.display = 'block';
+    // Cancel an old road request and show the existing pins before importing.
+    refreshAll(false, true);
+    try {
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        bulkProgressText.textContent = 'Locating stop ' + (i + 1) + ' of ' + rows.length + '…';
+        try {
+          if (!row.query) throw new Error('Missing street address');
+          const results = await geocodeAddress(row.query);
+          if (!Array.isArray(results) || !results.length) throw new Error('No matching address. Check spelling or locality.');
           const top = results[0];
-          waypoints.push({
-            id: crypto.randomUUID(),
-            name: customName || formatPlaceName(top, addressQuery),
-            lat: parseFloat(top.lat),
-            lon: parseFloat(top.lon),
-            desc: note || top.display_name
-          });
-        } else {
-          failed.push(lines[i]);
+          insertBulkWaypoint(row, Number(top.lat), Number(top.lon), formatPlaceName(top, row.query), top.display_name);
+          refreshAll(true, true);
+        } catch (err) {
+          row.error = err.message || 'Unknown lookup error';
+          // Do not hammer a service that has refused or rate-limited this client.
+          if (/HTTP (403|429)/.test(row.error)) {
+            rows.slice(i + 1).forEach(r => { r.error = 'Not attempted: lookup service refused or rate-limited requests.'; });
+            bulkProgressFill.style.width = '100%';
+            break;
+          }
         }
-      } catch {
-        failed.push(lines[i]);
+        bulkProgressFill.style.width = Math.round((i + 1) / rows.length * 100) + '%';
       }
-
-      // Respect Nominatim 1 req/sec rate guideline
-      if (i < lines.length - 1) {
-        await new Promise(r => setTimeout(r, 1050));
-      }
+    } finally {
+      setBulkBusy(false);
+      updateBulkSummary();
+      showBulkErrors();
+      refreshAll(true);
     }
+  }
 
-    btn.disabled = false;
-    progText.textContent = `Completed ${lines.length - failed.length} of ${lines.length} stops.`;
-    if (failed.length) {
-      errBox.style.display = 'block';
-      errBox.innerHTML = `<strong>Unresolved lines (${failed.length}):</strong><br>` +
-        failed.map(f => escapeHtml(f)).join('<br>');
-    } else {
-      document.getElementById('bulkStreetsInput').value = '';
-    }
+  function updateBulkSummary() {
+    const found = bulkRows.filter(row => row.id).length;
+    bulkProgressText.textContent = 'Located ' + found + ' of ' + bulkRows.length + ' stops. ' +
+      (found < bulkRows.length ? 'Resolve remaining stops before exporting a complete route.' : 'All stops located.');
+  }
 
-    await refreshAll(true);
+  function resetBulkState() {
+    bulkRows = [];
+    manualRow = null;
+    document.getElementById('map').style.cursor = '';
+    bulkErrorBox.style.display = 'none';
+    document.getElementById('bulkProgressWrap').style.display = 'none';
+  }
+
+  document.getElementById('btnProcessBulkStreets').addEventListener('click', () => {
+    if (bulkBusy) return;
+    const lines = bulkInput.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!lines.length) return alert('Paste at least one street and town.');
+    if (lines.length > 20) return alert('For occasional small lookups, use at most 20 streets. For larger or regular batches, use a dedicated geocoding provider.');
+    if (bulkRows.some(row => !row.id) && !confirm('Start a new batch and discard unresolved entries from the previous batch?')) return;
+    resetBulkState();
+    bulkAnchor = waypoints.length;
+    bulkRows = lines.map(parseBulkRow);
+    bulkInput.value = '';
+    bulkProgressFill.style.width = '0%';
+    processBulkRows(bulkRows);
   });
 
   // Bulk Coordinates Parser
   document.getElementById('btnParseCoords').addEventListener('click', async () => {
     const raw = document.getElementById('bulkCoordsInput').value.trim();
-    if (!raw) return;
+    if (!raw || bulkBusy) return;
     const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     let added = 0;
 
@@ -885,7 +989,7 @@
       if (parts.length >= 2) {
         const p0 = parseFloat(parts[0]);
         const p1 = parseFloat(parts[1]);
-        if (!isNaN(p0) && !isNaN(p1)) {
+        if (validCoordinates(p0, p1)) {
           waypoints.push({
             id: crypto.randomUUID(),
             name: parts[2] || `Waypoint ${waypoints.length + 1}`,
@@ -897,7 +1001,7 @@
         } else if (parts.length >= 3) {
           const lat = parseFloat(parts[1]);
           const lon = parseFloat(parts[2]);
-          if (!isNaN(lat) && !isNaN(lon)) {
+          if (validCoordinates(lat, lon)) {
             waypoints.push({
               id: crypto.randomUUID(),
               name: parts[0] || `Waypoint ${waypoints.length + 1}`,
@@ -921,7 +1025,18 @@
 
   // Map Click -> Add & Reverse Geocode
   map.on('click', async (e) => {
+    if (bulkBusy) return;
     const { lat, lng } = e.latlng;
+    if (manualRow) {
+      const row = manualRow;
+      manualRow = null;
+      document.getElementById('map').style.cursor = '';
+      insertBulkWaypoint(row, lat, lng, row.query, '');
+      updateBulkSummary();
+      showBulkErrors();
+      refreshAll(false);
+      return;
+    }
     const tempId = crypto.randomUUID();
     const wp = {
       id: tempId,
@@ -931,7 +1046,7 @@
       desc: ''
     };
     waypoints.push(wp);
-    await refreshAll(false);
+    refreshAll(false);
 
     const resolvedName = await reverseGeocode(lat, lng);
     if (resolvedName) {
@@ -949,49 +1064,57 @@
     refreshAll(true);
   }
 
-  // OSRM Road Routing
-  async function updateRouting() {
-    const statusEl = document.getElementById('routingStatus');
-    const snap = document.getElementById('snapToRoads').checked;
+  // OSRM Road Routing: immediate pins, cancellable requests, no stale responses.
+  function setRouteState(state, message) {
+    routeState = state;
+    document.getElementById('routingStatus').textContent = message;
+    if (routeLineLayer) routeLineLayer.setStyle({
+      color: state === 'road' ? '#2563eb' : '#64748b',
+      dashArray: state === 'road' ? null : '7 7'
+    });
+  }
 
-    if (waypoints.length < 2) {
-      routedGeometry = waypoints.map(w => [w.lat, w.lon]);
-      routedDistanceMeters = 0;
-      routedDurationSeconds = 0;
-      statusEl.textContent = '';
-      return;
-    }
-
-    if (!snap) {
-      routedGeometry = waypoints.map(w => [w.lat, w.lon]);
-      routedDistanceMeters = calcStraightDistance(routedGeometry);
-      routedDurationSeconds = Math.round(routedDistanceMeters / 11.1);
-      statusEl.textContent = 'Direct straight-line mode';
-      return;
-    }
-
-    statusEl.textContent = 'Calculating driving route...';
+  async function updateRouting(revision, fit) {
+    const controller = new AbortController();
+    routingController = controller;
+    const coordsParam = waypoints.map(w => w.lon.toFixed(6) + ',' + w.lat.toFixed(6)).join(';');
+    const url = 'https://router.project-osrm.org/route/v1/driving/' + coordsParam + '?overview=full&geometries=geojson';
     try {
-      const coordsParam = waypoints.map(w => `${w.lon.toFixed(6)},${w.lat.toFixed(6)}`).join(';');
-      const url = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('OSRM failed');
-      const data = await res.json();
-      if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
-        const route = data.routes[0];
-        routedGeometry = route.geometry.coordinates.map(c => [c[1], c[0]]);
-        routedDistanceMeters = route.distance;
-        routedDurationSeconds = route.duration;
-        statusEl.textContent = 'Snapped to driving roads';
-      } else {
+      const data = await fetchJson(url, {}, 12000, controller);
+      if (revision !== routingRevision) return;
+      const route = data.routes && data.routes[0];
+      if (data.code !== 'Ok' || !route || !route.geometry || !Array.isArray(route.geometry.coordinates) ||
+          !route.geometry.coordinates.length || !Number.isFinite(route.distance) || !Number.isFinite(route.duration)) {
         throw new Error('No road route found');
       }
-    } catch {
-      routedGeometry = waypoints.map(w => [w.lat, w.lon]);
-      routedDistanceMeters = calcStraightDistance(routedGeometry);
-      routedDurationSeconds = Math.round(routedDistanceMeters / 11.1);
-      statusEl.textContent = 'Fallback to direct lines';
+      const geometry = route.geometry.coordinates.map(c => [c[1], c[0]]);
+      if (!geometry.every(c => validCoordinates(c[0], c[1]))) throw new Error('Invalid route geometry');
+      routedGeometry = geometry;
+      routedDistanceMeters = route.distance;
+      routedDurationSeconds = route.duration;
+      setRouteState('road', 'Snapped to driving roads');
+    } catch (err) {
+      if (revision !== routingRevision) return;
+      setRouteState('failed', 'Road routing unavailable: ' + err.message + '. Dashed line is not a road route.');
+    } finally {
+      if (revision === routingRevision) {
+        routingController = null;
+        routeLineLayer.setLatLngs(routedGeometry);
+        if (fit && routeState === 'road') map.fitBounds(L.latLngBounds(routedGeometry), { padding: [36,36], maxZoom: 15 });
+        renderRouteStats();
+        renderGpxPreview();
+      }
     }
+  }
+
+  function invalidateRouting() {
+    routingRevision++;
+    if (routingController) routingController.abort();
+    routingController = null;
+    routedGeometry = waypoints.map(w => [w.lat, w.lon]);
+    routedDistanceMeters = calcStraightDistance(routedGeometry);
+    routedDurationSeconds = Math.round(routedDistanceMeters / 11.1);
+    return routingRevision;
   }
 
   function calcStraightDistance(latlngs) {
@@ -1013,9 +1136,10 @@
         iconAnchor: [13, 13]
       });
 
-      const marker = L.marker([wp.lat, wp.lon], { icon, draggable: true });
+      const marker = L.marker([wp.lat, wp.lon], { icon, draggable: !bulkBusy });
       marker.bindPopup(`<strong>${idx + 1}. ${escapeHtml(wp.name)}</strong><br><small>${wp.lat.toFixed(5)}, ${wp.lon.toFixed(5)}</small>`);
       marker.on('dragend', async (e) => {
+        if (bulkBusy) return;
         const pos = e.target.getLatLng();
         wp.lat = pos.lat;
         wp.lon = pos.lng;
@@ -1033,17 +1157,20 @@
   }
 
   // Render Waypoint List UI
-  function renderWaypointList() {
-    const list = document.getElementById('wpList');
+  function renderRouteStats() {
     document.getElementById('wpCount').textContent = waypoints.length;
     document.getElementById('statStops').textContent = waypoints.length;
-
     const km = (routedDistanceMeters / 1000).toFixed(2);
     const miles = (routedDistanceMeters / 1609.344).toFixed(2);
     const mins = Math.round(routedDurationSeconds / 60);
-    document.getElementById('statDist').textContent = `${km} km (${miles} mi)`;
-    document.getElementById('statTime').textContent = `${mins} min`;
+    const approximate = waypoints.length > 1 && routeState !== 'road';
+    document.getElementById('statDist').textContent = km + ' km (' + miles + ' mi)' + (approximate ? ' straight-line' : '');
+    document.getElementById('statTime').textContent = approximate ? 'Not available' : mins + ' min';
+  }
 
+  function renderWaypointList() {
+    const list = document.getElementById('wpList');
+    renderRouteStats();
     if (!waypoints.length) {
       list.innerHTML = '<div class="empty-state">No waypoints yet. Search for a street and town, paste a list, or click the map.</div>';
       return;
@@ -1066,6 +1193,7 @@
         </div>
       `;
 
+      if (bulkBusy) item.querySelectorAll('button, input').forEach(el => el.disabled = true);
       const titleInput = item.querySelector('.wp-title-input');
       titleInput.addEventListener('change', () => {
         wp.name = titleInput.value.trim() || `Stop ${idx + 1}`;
@@ -1086,7 +1214,15 @@
       });
 
       item.querySelector('[data-act="del"]').addEventListener('click', () => {
-        waypoints.splice(idx, 1);
+        if (bulkBusy) return;
+        const deleted = waypoints.splice(idx, 1)[0];
+        const row = bulkRows.find(r => r.id === deleted.id);
+        if (row) {
+          row.id = null;
+          row.error = 'Removed from route. Retry or place manually.';
+          updateBulkSummary();
+          showBulkErrors();
+        }
         refreshAll(false);
       });
 
@@ -1126,7 +1262,7 @@
       xml += `  </rte>\n`;
     }
 
-    if (incTrk && routedGeometry.length > 0) {
+    if (incTrk && routedGeometry.length > 0 && (routeState === 'road' || routeState === 'direct' || routeState === 'idle')) {
       xml += `  <trk>\n    <name>${routeName}</name>\n    <trkseg>\n`;
       routedGeometry.forEach(([lat, lon]) => {
         xml += `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}" />\n`;
@@ -1142,11 +1278,28 @@
     document.getElementById('gpxPreview').textContent = buildGpxXml();
   }
 
-  async function refreshAll(fit = false) {
-    await updateRouting();
+  function refreshAll(fit = false, deferRouting = false) {
+    const revision = invalidateRouting();
+    const snap = document.getElementById('snapToRoads').checked;
+    if (bulkBusy || deferRouting) setRouteState('importing', 'Locating streets… road routing will follow');
+    else if (waypoints.length < 2) setRouteState('idle', '');
+    else if (!snap) setRouteState('direct', 'Direct straight-line mode (not a road route)');
+    else setRouteState('pending', 'Calculating road route… pins are ready');
     renderMap(fit);
     renderWaypointList();
     renderGpxPreview();
+    if (routeState === 'pending') return updateRouting(revision, fit);
+  }
+
+  function canExport() {
+    if (!waypoints.length) { alert('Add at least one waypoint before exporting.'); return false; }
+    if (bulkBusy) { alert('Wait for the street import to finish.'); return false; }
+    if (document.getElementById('includeTrk').checked && ['pending','failed'].includes(routeState)) {
+      alert(routeState === 'pending' ? 'Road routing is still running. Wait or untick Include full road track.' :
+        'No road track is available. Retry routing, untick Include full road track, or explicitly switch off Snap route to driving roads for a straight-line track.');
+      return false;
+    }
+    return !bulkRows.some(r => !r.id) || confirm('Some stops are unresolved. Export an incomplete route anyway?');
   }
 
   // Controls & Export Listeners
@@ -1156,16 +1309,20 @@
   });
 
   document.getElementById('snapToRoads').addEventListener('change', () => refreshAll(false));
+  document.getElementById('btnRetryRouting').addEventListener('click', () => { if (!bulkBusy) refreshAll(false); });
   document.getElementById('btnFitBounds').addEventListener('click', () => renderMap(true));
 
   document.getElementById('btnClearAll').addEventListener('click', () => {
     if (!waypoints.length || confirm('Clear all waypoints?')) {
       waypoints = [];
+      resetBulkState();
       refreshAll(false);
     }
   });
 
   document.getElementById('btnLoadSample').addEventListener('click', () => {
+    if (bulkBusy) return;
+    resetBulkState();
     document.getElementById('routeName').value = 'Slough Local Loop';
     waypoints = [
       { id: crypto.randomUUID(), name: 'Waterside Drive, Slough', lat: 51.5067, lon: -0.6085, desc: 'Start point' },
@@ -1177,6 +1334,7 @@
   });
 
   document.getElementById('btnCopyGpx').addEventListener('click', async () => {
+    if (!canExport()) return;
     const xml = buildGpxXml();
     await navigator.clipboard.writeText(xml);
     const btn = document.getElementById('btnCopyGpx');
@@ -1186,7 +1344,7 @@
   });
 
   document.getElementById('btnDownloadGpx').addEventListener('click', () => {
-    if (!waypoints.length) return alert('Add at least one waypoint before downloading.');
+    if (!canExport()) return;
     const xml = buildGpxXml();
     const slug = (document.getElementById('routeName').value.trim() || 'route')
       .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
