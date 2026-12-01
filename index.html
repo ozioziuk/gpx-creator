@@ -585,6 +585,12 @@
     <div class="card">
       <h2>Route &amp; GPX Settings</h2>
       <p style="font-size:0.76rem;color:var(--muted)">For occasional personal use only. Street lookups and coordinates are sent to external map and routing services. Do not enter confidential material. See the <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">Nominatim usage policy</a>.</p>
+      <details style="font-size:.77rem;margin-bottom:10px">
+        <summary>Geocoding provider (advanced)</summary>
+        <label for="geocodeEndpoint" style="margin-top:6px">Nominatim-compatible service base URL</label>
+        <input type="text" id="geocodeEndpoint" value="https://nominatim.openstreetmap.org" />
+        <p style="color:var(--muted)">Public service is for occasional small searches only. For regular use, configure an approved compatible provider. Do not include API secrets or confidential data.</p>
+      </details>
       <div class="field">
         <label for="routeName">Route Name</label>
         <input type="text" id="routeName" value="Custom Driving Route" />
@@ -753,6 +759,11 @@
     return job;
   }
 
+  function geocoderBase() {
+    const raw=document.getElementById('geocodeEndpoint').value.trim().replace(/\/+$/,'');
+    if(!/^https:\/\/[^\s?#]+$/i.test(raw))throw new Error('Enter a valid HTTPS geocoding base URL');
+    return raw;
+  }
   // Nominatim Geocoding Helper
   async function geocodeAddress(query, options = {}) {
     const ukOnly = document.getElementById('ukBias').checked;
@@ -766,7 +777,7 @@
     if(options.geometry) params.set('polygon_geojson','1');
     if(options.bounds) {params.set('viewbox',options.bounds.join(','));params.set('bounded','1');}
 
-    return geocodeRequest(`https://nominatim.openstreetmap.org/search?${params.toString()}`);
+    return geocodeRequest(geocoderBase()+'/search?'+params.toString());
   }
 
   // Reverse Geocoding Helper
@@ -777,7 +788,7 @@
         lon: lon.toFixed(6),
         format: 'json'
       });
-      const data = await geocodeRequest(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`);
+      const data = await geocodeRequest(geocoderBase()+'/reverse?'+params.toString());
       if (data && data.address) {
         const road = data.address.road || data.address.pedestrian || data.address.suburb || '';
         const town = data.address.town || data.address.city || data.address.village || '';
@@ -902,7 +913,7 @@
 
   function setBulkBusy(busy) {
     bulkBusy = busy;
-    ['btnProcessBulkStreets','btnSearchAdd','btnFindMatches','btnParseCoords','btnClearAll','btnLoadSample','btnPreviewStructured','btnImportStructured','routingMode','noteDirection'].forEach(id => {
+    ['btnProcessBulkStreets','btnSearchAdd','btnFindMatches','btnParseCoords','btnClearAll','btnLoadSample','btnPreviewStructured','btnImportStructured','routingMode','noteDirection','geocodeEndpoint'].forEach(id => {
       document.getElementById(id).disabled = busy;
     });
     bulkInput.disabled = busy;
@@ -1477,6 +1488,32 @@
     }
     return null;
   }
+  // Rank a geometric candidate by the likely turn side, never treat it as verified.
+  function closestLineIndex(line,point) {
+    let best=Infinity,idx=-1;
+    line.forEach((p,i)=>{const d=map.distance(p,point);if(d<best){best=d;idx=i}});
+    return idx;
+  }
+  function estimatedTurnSide(a,junction,b) {
+    if(!a||!b)return '';
+    const scale=Math.cos(junction[0]*Math.PI/180);
+    const x=(junction[1]-a[1])*scale,y=junction[0]-a[0];
+    const u=(b[1]-junction[1])*scale,v=b[0]-junction[0];
+    const angle=Math.atan2(x*v-y*u,x*u+y*v)*180/Math.PI;
+    return Math.abs(angle)<25||Math.abs(angle)>160?'':angle>0?'left':'right';
+  }
+  function approachTo(lines,junction,reference) {
+    const hits=sharedVertices([[junction]],lines),choices=[];
+    for(const h of hits) {
+      const k=closestLineIndex(h.line,reference);
+      if(k===h.index)continue;
+      const p=alongLine(h.line,h.index,Math.sign(k-h.index),15);
+      if(p)choices.push({p,d:map.distance(h.line[k],reference)});
+    }
+    choices.sort((a,b)=>a.d-b.d);
+    if(choices.length>1&&Math.abs(choices[0].d-choices[1].d)<10&&map.distance(choices[0].p,choices[1].p)>10)return null;
+    return choices[0]?.p||null;
+  }
   function chooseGeometryPin(prev,w,next) {
     const previousLines=prev.roadData?.lines||[],nextLines=next.roadData?.lines||[];
     const candidates=w.roadData?.candidates||[];
@@ -1496,13 +1533,25 @@
           if(!pin)continue;
           // Do not pull the control point onto an adjacent road.
           if(map.distance(pin,[prev.lat,prev.lon])<15||map.distance(pin,[next.lat,next.lon])<15)continue;
-          ideas.push({pin,length,street:candidate.street});
+          const approach=approachTo(previousLines,entry.point,[prev.lat,prev.lon]);
+          const departure=approachTo(nextLines,exit.point,[next.lat,next.lon]);
+          const incoming=alongLine(entry.line,exit.index,Math.sign(entry.index-exit.index),15);
+          const entrySide=estimatedTurnSide(approach,entry.point,pin);
+          const exitSide=estimatedTurnSide(incoming,exit.point,departure);
+          const a=parseInstruction(prev.instruction),b=parseInstruction(w.instruction);
+          let conflicts=0,matches=0;
+          for(const [instruction,side] of [[a,entrySide],[b,exitSide]]) {
+            if(instruction.side&&!instruction.roundabout&&side) {
+              if(instruction.side===side)matches++;else conflicts++;
+            }
+          }
+          ideas.push({pin,length,street:candidate.street,conflicts,matches});
         }
       }
     }
-    ideas.sort((a,b)=>a.length-b.length);
-    if(!ideas.length)return null;
-    if(ideas.length>1&&Math.abs(ideas[0].length-ideas[1].length)<15&&map.distance(ideas[0].pin,ideas[1].pin)>60)return null;
+    ideas.sort((a,b)=>a.conflicts-b.conflicts||b.matches-a.matches||a.length-b.length);
+    if(!ideas.length||ideas[0].conflicts)return null;
+    if(ideas.length>1&&ideas[0].conflicts===ideas[1].conflicts&&ideas[0].matches===ideas[1].matches&&Math.abs(ideas[0].length-ideas[1].length)<15&&map.distance(ideas[0].pin,ideas[1].pin)>60)return null;
     return ideas[0];
   }
   function proposeGeometryPlacement(points) {
