@@ -136,7 +136,7 @@ const JunctionEngine=(()=>{
     // Continue on the current named road only; unnamed ordinary shortcuts are not allowed.
     if(!q.circle&&!e.circle&&matches(e,from)&&q.last.a!==e.b){
      queue.push({...q,last:e,extra:[...q.extra,e],length:q.length+e.length});
-    }else if(e.circle&&q.last.a!==e.b&&q.roundNodes<100){
+    }else if(e.circle&&q.last.a!==e.b&&q.roundNodes<100&&!q.extra.some(prior=>prior.circle&&prior.a===e.b)){
      queue.push({last:e,extra:[...q.extra,e],length:q.length+e.length,circle:true,entry:q.circle?q.entry:q.last.bearing,exits:q.circle?q.exits+exitsHere:0,roundNodes:q.roundNodes+1});
     }
    }
