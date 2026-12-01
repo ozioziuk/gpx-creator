@@ -483,7 +483,7 @@
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1 · v1.5 beta</span>
+    <span class="badge">GPX 1.1 · v1.5.1 beta</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -1053,7 +1053,7 @@
       input.type = 'text';
       input.value = row.query;
       input.setAttribute('aria-label', 'Correct street address');
-      input.addEventListener('input', () => { row.query = input.value.trim(); });
+      input.addEventListener('input', () => { row.query = input.value.trim(); row.roadOptions=[]; });
       const reason = document.createElement('div');
       reason.textContent = row.error;
       const manual = document.createElement('button');
@@ -1066,7 +1066,29 @@
         showBulkErrors();
         if (manualRow) document.getElementById('map').scrollIntoView({ block: 'nearest' });
       });
-      item.append(title, input, reason, manual);
+      item.append(title, input, reason);
+      if(structuredActive && row.roadOptions?.length) {
+        const select=document.createElement('select');
+        const prompt=document.createElement('option');prompt.value='';prompt.textContent='Select mapped road candidate…';select.appendChild(prompt);
+        row.roadOptions.forEach((r,i)=>{
+          const opt=document.createElement('option');opt.value=String(i);
+          opt.textContent=(r.display_name||mappedRoad(r))+' ('+Number(r.lat).toFixed(4)+', '+Number(r.lon).toFixed(4)+')';
+          select.appendChild(opt);
+        });
+        const use=document.createElement('button');use.type='button';use.className='btn btn-sm';use.textContent='Use selected candidate';use.style.marginTop='5px';
+        use.addEventListener('click',()=>{
+          if(bulkBusy||select.value===''||!row.roadOptions[Number(select.value)])return;
+          const top=row.roadOptions[Number(select.value)];
+          const group=candidateGroups(row.roadOptions).find(g=>g.includes(top))||[top];
+          insertRoadMatch(row,{top,group,candidates:row.roadOptions,provisional:false},row.lookupContextual);
+          row.provisional=false;
+          const wp=waypoints.find(w=>w.id===row.id);if(wp){wp.autoPlace=false;wp.lookupNote='User-selected mapped candidate; verify pin.';}
+          manualRow=null;document.getElementById('map').style.cursor='';
+          updateBulkSummary();showBulkErrors();refreshAll(true);
+        });
+        item.append(select,use);
+      }
+      item.append(manual);
       bulkErrorBox.appendChild(item);
     });
     const retry = document.createElement('button');
@@ -1127,35 +1149,99 @@
     const positions=[[Number(candidate.lat),Number(candidate.lon)],...lines.flat()];
     return neighbours.reduce((sum,w)=>sum+positions.reduce((best,p)=>Math.min(best,map.distance([w.lat,w.lon],p)),Infinity),0)/neighbours.length;
   }
+  function roadLocality(item) {
+    const a=item.address||{};
+    return roadKey(a.village||a.town||a.city||a.suburb||a.hamlet||'');
+  }
+  function candidateGroups(candidates) {
+    const groups=[];
+    for(const candidate of candidates) {
+      const lines=roadLines(candidate);
+      const touching=groups.filter(g=>g.some(r=>sharedVertices(roadLines(r),lines).length>0 ||
+        (r.osm_id!=null && candidate.osm_id!=null && r.osm_id===candidate.osm_id && r.osm_type===candidate.osm_type)));
+      const group=[candidate,...touching.flat()];
+      touching.forEach(g=>groups.splice(groups.indexOf(g),1));
+      groups.push(group);
+    }
+    return groups;
+  }
   function selectRoadResult(results,target,neighbours) {
     const candidates=(Array.isArray(results)?results:[]).filter(r=>isRoadResult(r,target));
     if(!candidates.length)throw new Error('No matching mapped road. Check spelling or try contextual search.');
     const ranked=candidates.map(r=>({r,d:nearestContextDistance(r,neighbours)})).sort((a,b)=>a.d-b.d);
-    if(neighbours.length && ranked[0].d>12000)throw new Error('Mapped name found too far from neighbouring roads; check locality.');
-    if(ranked.length>1) {
-      const a=ranked[0],b=ranked[1];
-      const apart=map.distance([Number(a.r.lat),Number(a.r.lon)],[Number(b.r.lat),Number(b.r.lon)]);
-      if(apart>350 && (!neighbours.length || b.d-a.d<250))
-        throw new Error('Several plausible roads share this name. Choose a more specific locality or place on map.');
+    const groups=candidateGroups(candidates);
+    const best=ranked[0];
+    const group=groups.find(g=>g.includes(best.r));
+    if(neighbours.length && best.d>12000)throw new Error('Mapped name found too far from neighbouring roads; check locality.');
+    const alternatives=ranked.filter(r=>!group.includes(r.r));
+    const rival=alternatives[0];
+    let provisional=false;
+    if(rival) {
+      const apart=map.distance([Number(best.r.lat),Number(best.r.lon)],[Number(rival.r.lat),Number(rival.r.lon)]);
+      const local=roadLocality(best.r),other=roadLocality(rival.r);
+      const comparable=!neighbours.length||rival.d-best.d<250;
+      if(apart>350 && comparable) {
+        // Same-locality fragments can be legitimate disconnected map records.
+        // Never call these confirmed: allow a visible provisional choice only locally.
+        if(local && local===other && apart<=3000 && neighbours.length && best.d<=3000) provisional=true;
+        else {
+          const err=new Error('Distinct possible roads found. Select a mapped candidate below or place on map.');
+          err.candidates=ranked.map(x=>x.r).slice(0,5);throw err;
+        }
+      } else if(comparable) provisional=true;
     }
-    return {top:ranked[0].r,candidates:candidates.slice(0,5)};
+    return {top:best.r,candidates:ranked.map(x=>x.r).slice(0,5),group,provisional};
+  }
+  function setRoadMatch(row,found,contextual=false) {
+    const top=found.top,mapped=mappedRoad(top);
+    row.lookupNote=(mapped!==row.name?'Mapped as '+mapped+'. ':'')+
+      (found.provisional?'Provisional road segment; check location. ':found.group?.length>1?'Connected road segments grouped. ':'')+
+      (contextual?'Contextual match; review location.':'');
+    row.roadOptions=found.candidates;
+    row.provisional=!!found.provisional;
+    row.lookupContextual=contextual;
+    const data={lines:(found.group||[top]).flatMap(roadLines),candidates:found.candidates.map(c=>({lat:Number(c.lat),lon:Number(c.lon),lines:roadLines(c),street:mappedRoad(c)}))};
+    return {top,data};
+  }
+  function insertRoadMatch(row,found,contextual=false) {
+    const {top,data}=setRoadMatch(row,found,contextual);
+    insertBulkWaypoint(row,Number(top.lat),Number(top.lon),formatPlaceName(top,row.query),top.display_name,mappedRoad(top),true,data);
   }
   async function resolveStructuredRow(row,contextual=false) {
     const target=row.query.split(',')[0].trim();
-    let query=row.query, bounds=null;
+    let query=row.query,bounds=null;
     if(contextual) {
       bounds=contextBounds(row);
       if(!bounds)throw new Error('Locate neighbouring roads first, or enter a more specific address.');
-      // One explicit retry per unresolved row; never search unbounded nationwide.
       query=spacedRoad(target);
     }
     const results=await geocodeAddress(query,{geometry:true,bounds});
-    const found=selectRoadResult(results,target,contextPoints(row));
-    const mapped=mappedRoad(found.top);
-    row.lookupNote=(mapped!==row.name?'Mapped as '+mapped+'. ':'')+(contextual?'Contextual match; review location.':'');
-    return found;
+    row.roadOptions=(Array.isArray(results)?results:[]).filter(r=>isRoadResult(r,target)).slice(0,5);
+    return selectRoadResult(row.roadOptions,target,contextPoints(row));
   }
-
+  function reconsiderRoadMatches() {
+    // All available neighbours are now known. Re-use cached candidates, no additional requests.
+    for(let pass=0;pass<2;pass++)for(const row of bulkRows) {
+      if(!row.roadOptions?.length || (row.id&&!row.provisional))continue;
+      const target=row.query.split(',')[0].trim();
+      try {
+        const found=selectRoadResult(row.roadOptions,target,contextPoints(row));
+        if(!row.id)insertRoadMatch(row,found,row.lookupContextual);
+        else {
+          const wp=waypoints.find(w=>w.id===row.id);
+          if(!wp||!wp.autoPlace)continue;
+          const {top,data}=setRoadMatch(row,found,row.lookupContextual);
+          Object.assign(wp,{lat:Number(top.lat),lon:Number(top.lon),street:mappedRoad(top),roadData:data,lookupNote:row.lookupNote});
+        }
+      } catch(err) {
+        if(!row.id)row.error=err.message;
+        else {
+          const wp=waypoints.find(w=>w.id===row.id);
+          if(wp&&wp.autoPlace)wp.lookupNote='Provisional location; competing matches remain. Review manually.';
+        }
+      }
+    }
+  }
   async function processBulkRows(rows, contextual=false) {
     if (bulkBusy || !rows.length) return;
     manualRow = null;
@@ -1172,17 +1258,16 @@
         bulkProgressText.textContent = 'Locating stop ' + (i + 1) + ' of ' + rows.length + '…';
         try {
           if (!row.query) throw new Error('Missing street address');
-          let top,roadData=null;
           if(structuredActive) {
-            const found=await resolveStructuredRow(row,contextual);
-            top=found.top;
-            roadData={lines:roadLines(top),candidates:found.candidates.map(c=>({lat:Number(c.lat),lon:Number(c.lon),lines:roadLines(c),street:mappedRoad(c)}))};
+            row.lookupContextual=contextual;
+            row.roadOptions=[];
+            insertRoadMatch(row,await resolveStructuredRow(row,contextual),contextual);
           } else {
             const results=await geocodeAddress(row.query);
             if(!Array.isArray(results)||!results.length)throw new Error('No matching address. Check spelling or locality.');
-            top=results[0];
+            const top=results[0];
+            insertBulkWaypoint(row,Number(top.lat),Number(top.lon),formatPlaceName(top,row.query),top.display_name,top.address?.road||top.name||row.query.split(',')[0],true);
           }
-          insertBulkWaypoint(row, Number(top.lat), Number(top.lon), formatPlaceName(top, row.query), top.display_name, top.address?.road || top.name || row.query.split(',')[0], true,roadData);
           refreshAll(true, true);
         } catch (err) {
           row.error = err.message || 'Unknown lookup error';
@@ -1196,6 +1281,7 @@
         bulkProgressFill.style.width = Math.round((i + 1) / rows.length * 100) + '%';
       }
     } finally {
+      if(structuredActive)reconsiderRoadMatches();
       setBulkBusy(false);
       updateBulkSummary();
       showBulkErrors();
@@ -1205,8 +1291,10 @@
 
   function updateBulkSummary() {
     const found = bulkRows.filter(row => row.id).length;
+    const provisional=bulkRows.filter(row=>row.id&&row.provisional).length;
     bulkProgressText.textContent = 'Located ' + found + ' of ' + bulkRows.length + ' stops. ' +
-      (found < bulkRows.length ? 'Resolve remaining stops before exporting a complete route.' : 'All stops located.');
+      (found < bulkRows.length ? 'Resolve remaining stops before exporting a complete route.' : 'All stops located.')+
+      (provisional?' '+provisional+' provisional segment matches require review.':'');
   }
 
   function resetBulkState() {
