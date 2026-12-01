@@ -408,6 +408,59 @@
       align-items: center;
       justify-content: center;
     }
+  
+    /* Responsive viewport layout */
+    main {
+      width: 100%;
+      max-width: none;
+      padding: clamp(8px, 1.25vw, 20px);
+      gap: clamp(8px, 1.25vw, 20px);
+      grid-template-columns: clamp(300px, 29vw, 440px) minmax(0, 1fr);
+    }
+    main > div, .card, .row > div, .field, .map-toolbar > span {
+      min-width: 0;
+    }
+    .card { max-width: 100%; }
+    header { padding: 10px clamp(10px, 1.5vw, 24px); }
+    header h1 { min-width: 0; flex-wrap: wrap; }
+    .header-actions { min-width: 0; }
+    .tabs { flex-wrap: wrap; }
+    .tab-btn { min-width: 0; }
+    .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #map {
+      height: clamp(260px, 53vh, 900px);
+      height: clamp(260px, 53dvh, 900px);
+      max-width: 100%;
+    }
+    textarea {
+      height: clamp(130px, 24vh, 380px);
+      height: clamp(130px, 24dvh, 380px);
+      max-width: 100%;
+    }
+    .gpx-preview {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      overflow: auto;
+    }
+    .error-box, .wp-meta, .map-toolbar > span { overflow-wrap: anywhere; }
+    .wp-list { max-height: clamp(180px, 32vh, 500px); }
+    .wp-item { min-width: 0; flex-shrink: 0; }
+    @media (max-width: 850px) {
+      main { grid-template-columns: minmax(0, 1fr); }
+      #map { height: clamp(250px, 48vh, 600px); height: clamp(250px, 48dvh, 600px); }
+    }
+    @media (max-width: 480px) {
+      header { position: static; gap: 8px; }
+      header h1 { font-size: 1rem; }
+      .header-actions { width: 100%; }
+      .header-actions .btn { flex: 1 1 auto; }
+      .card { padding: 10px; margin-bottom: 10px; }
+      .row { grid-template-columns: minmax(0, 1fr); }
+      .tab-btn { padding: 7px 5px; }
+      .card h2 { flex-wrap: wrap; gap: 6px; }
+      .wp-actions { flex-wrap: wrap; }
+    }
   </style>
 </head>
 <body>
@@ -568,6 +621,16 @@
 
   // Initialize Leaflet Map (Default centered on Slough / Thames Valley, UK)
   const map = L.map('map').setView([51.5105, -0.5950], 12);
+  // Recalculate Leaflet's tile viewport whenever the responsive container changes.
+  if (typeof ResizeObserver !== 'undefined') {
+    let resizeFrame;
+    const mapResizeObserver = new ResizeObserver(() => {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => map.invalidateSize({ pan: false, debounceMoveend: true }));
+    });
+    mapResizeObserver.observe(document.getElementById('map'));
+  }
+
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; OpenStreetMap contributors'
