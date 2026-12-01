@@ -521,7 +521,7 @@
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1 · v1.8 beta</span>
+    <span class="badge">GPX 1.1 · v1.8.1 beta</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -546,10 +546,14 @@
       <!-- Structured independent-driving import -->
       <div id="tab-structured" class="tab-panel active">
         <div class="field">
-          <label for="structuredInput">Paste independent-driving section from Copilot</label>
-          <textarea id="structuredInput" placeholder="AREA: Example Town&#10;ROAD_COUNT: 3&#10;Road A &gt; LEFT (traffic lights) &gt; Road B&#10;Road B &gt; RIGHT &gt; Road C"></textarea>
+          <label for="routeArea">Search area (town or locality)</label>
+          <input type="text" id="routeArea" placeholder="e.g. Slough or High Wycombe" autocomplete="off" />
         </div>
-        <p class="structured-help">Paste <code>Current road &gt; Direction &gt; Next road</code> with AREA and ROAD_COUNT headers. First and last roads define ID boundaries. The previous four-field format still works. Only import routes authorised for external processing.</p>
+        <div class="field">
+          <label for="structuredInput">Paste independent-driving section from Copilot</label>
+          <textarea id="structuredInput" placeholder="Road A &gt; LEFT &gt; Road B&#10;Road B &gt; RIGHT &gt; Road C"></textarea>
+        </div>
+        <p class="structured-help">Paste <code>Current road &gt; Direction &gt; Next road</code>, one transition per line. Enter the town above. Road count is calculated automatically. First and last roads define ID boundaries; check these against the source. Previous formats still work. Only import routes authorised for external processing.</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="btn" id="btnPreviewStructured">Validate &amp; preview</button>
           <button type="button" class="btn btn-primary" id="btnImportStructured">Import ID route</button>
@@ -1003,6 +1007,7 @@
     });
     bulkInput.disabled = busy;
     document.getElementById('structuredInput').disabled=busy;
+    document.getElementById('routeArea').disabled=busy;
     document.getElementById('noteDirection').disabled=busy || structuredActive;
   }
 
@@ -1018,15 +1023,18 @@
   }
 
   // New transition format, while retaining the original four-field importer.
-  function parseTransitions(raw) {
+  function parseTransitions(raw, areaInput='') {
     const lines=String(raw||'').split(/\r?\n/).map((l,i)=>({line:l.trim(),number:i+1}))
       .filter(x=>x.line&&!/^```(?:[\w-]+)?$/.test(x.line));
     const errors=[],warnings=[],edges=[];
-    let area='',count=null,seenArea=false,seenCount=false;
+    let area=String(areaInput||'').trim(),count=null,seenArea=false,seenCount=false;
     for(const {line,number} of lines) {
       if(/^AREA\s*:/i.test(line)) {
         if(seenArea||edges.length)errors.push('Line '+number+': AREA must appear once before transitions.');
-        seenArea=true;area=line.replace(/^AREA\s*:\s*/i,'').trim();continue;
+        seenArea=true;const headerArea=line.replace(/^AREA\s*:\s*/i,'').trim();
+        if(!headerArea)errors.push('Line '+number+': AREA header is empty.');
+        if(area && headerArea && roadKey(area)!==roadKey(headerArea))errors.push('Search area differs from the AREA header. Make them agree.');
+        area=headerArea||area;continue;
       }
       if(/^ROAD_COUNT\s*:/i.test(line)) {
         if(seenCount||edges.length)errors.push('Line '+number+': ROAD_COUNT must appear once before transitions.');
@@ -1043,8 +1051,9 @@
         errors.push('Line '+number+': broken chain. Previous destination does not match this current road.');
       edges.push({from,note,to});
     }
-    if(!area)errors.push('AREA: followed by the test centre town is required.');
-    if(count===null||count<2)errors.push('ROAD_COUNT must be the number of original road entries (at least 2).');
+    if(!area)errors.push('Enter the search area (town or locality) above, or include an AREA header.');
+    if(seenCount&&(count===null||count<2))errors.push('ROAD_COUNT must be the number of original road entries (at least 2).');
+    if(!seenCount)warnings.push('Road count calculated from pasted transitions. Compare it and both ID boundaries with the source sheet.');
     if(count!==null&&edges.length+1!==count)errors.push('ROAD_COUNT does not match the transition count plus one.');
     if(!edges.length)errors.push('At least one transition is required.');
     if(edges.length+1>20)errors.push('At most 20 road entries for occasional small batches with the public geocoder.');
@@ -1053,8 +1062,8 @@
     rows.forEach((r,i)=>{if(i&&roadKey(r.name)===roadKey(rows[i-1].name))warnings.push('Road '+(i+1)+': repeated road retained; verify distinct locations.');});
     return {rows,errors,warnings};
   }
-  function parseStructured(raw) {
-    if(/^\s*(?:AREA|ROAD_COUNT)\s*:/im.test(raw)||String(raw).includes('>')||String(raw).includes('→'))return parseTransitions(raw);
+  function parseStructured(raw, areaInput='') {
+    if(/^\s*(?:AREA|ROAD_COUNT)\s*:/im.test(raw)||String(raw).includes('>')||String(raw).includes('→'))return parseTransitions(raw,areaInput);
 
     const lines=String(raw || '').split(/\r?\n/).map((l,i)=>({line:l.trim(),number:i+1}))
       .filter(x=>x.line && !/^```(?:\w+)?$/.test(x.line));
@@ -1109,13 +1118,13 @@
     el.appendChild(table);
   }
 
-  document.getElementById('structuredInput').addEventListener('input',()=>document.getElementById('structuredPreview').replaceChildren());
+  ['structuredInput','routeArea'].forEach(id=>document.getElementById(id).addEventListener('input',()=>document.getElementById('structuredPreview').replaceChildren()));
   document.getElementById('btnPreviewStructured').addEventListener('click',()=>{
-    showStructuredPreview(parseStructured(document.getElementById('structuredInput').value));
+    showStructuredPreview(parseStructured(document.getElementById('structuredInput').value,document.getElementById('routeArea').value));
   });
   document.getElementById('btnImportStructured').addEventListener('click',()=>{
     if(bulkBusy)return;
-    const result=parseStructured(document.getElementById('structuredInput').value);
+    const result=parseStructured(document.getElementById('structuredInput').value,document.getElementById('routeArea').value);
     showStructuredPreview(result);
     if(result.errors.length)return;
     if(waypoints.length && !confirm('Replace the existing route with this independent-driving section?'))return;
