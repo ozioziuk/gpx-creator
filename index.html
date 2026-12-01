@@ -461,14 +461,21 @@
       .card h2 { flex-wrap: wrap; gap: 6px; }
       .wp-actions { flex-wrap: wrap; }
     }
-  </style>
+      .wp-check { font-size:0.76rem; margin-top:4px; overflow-wrap:anywhere; }
+    .wp-check.matched { color:#047857; }
+    .wp-check.conflict { color:#b91c1c; }
+    .wp-check.uncertain { color:#92400e; }
+    .wp-note { margin-top:5px; font-size:0.78rem !important; }
+    .wp-lock { margin-top:4px; font-size:0.72rem; display:flex; gap:5px; align-items:center; }
+    .wp-lock input { width:auto; }
+    </style>
 </head>
 <body>
 
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1 · v1.2</span>
+    <span class="badge">GPX 1.1 · v1.3 beta</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -559,6 +566,27 @@
         <input type="checkbox" id="snapToRoads" checked />
         Snap route to driving roads (OSRM)
       </label>
+      <div class="field">
+        <label for="routingMode">Routing mode</label>
+        <select id="routingMode">
+          <option value="instruction" selected>Instruction-aware (beta)</option>
+          <option value="shorter">Prefer shorter available route</option>
+          <option value="fastest">Standard driving route</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="noteDirection">Instructions describe</label>
+        <select id="noteDirection">
+          <option value="enter" selected>Entering the named street</option>
+          <option value="leave">Leaving the named street for the next one</option>
+        </select>
+      </div>
+      <label class="checkbox-row"><input type="checkbox" id="autoSmart" checked /> Automatically optimise imported street pins</label>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button type="button" class="btn btn-primary btn-sm" id="btnSmart">Smart waypoint placement</button>
+        <button type="button" class="btn btn-sm" id="btnUndoSmart" disabled>Undo placement</button>
+      </div>
+      <div id="smartSummary" role="status" style="font-size:0.78rem;color:var(--muted);margin-bottom:10px">Keeps start, finish and manually placed pins fixed. Shorter means best of tested candidates, not a guaranteed shortest route.</div>
       <label class="checkbox-row">
         <input type="checkbox" id="includeWpt" checked />
         Include standalone <code>&lt;wpt&gt;</code> waypoint pins
@@ -625,6 +653,9 @@
   let bulkAnchor = 0;
   let bulkBusy = false;
   let manualRow = null;
+  let instructionChecks = [];
+  let smartUndo = [];
+  let smartMovedIds = new Set();
 
   // Initialize Leaflet Map (Default centered on Slough / Thames Valley, UK)
   const map = L.map('map').setView([51.5105, -0.5950], 12);
@@ -813,7 +844,10 @@
         name,
         lat: parseFloat(match.lat),
         lon: parseFloat(match.lon),
-        desc: note || match.display_name
+        desc: note || match.display_name,
+        instruction: note,
+        street: match.address?.road || match.name || query.split(',')[0],
+        autoPlace: true
       });
 
       streetQueryInput.value = '';
@@ -849,7 +883,7 @@
       note: parts.slice(2).join(' | '), id: null, error: '' };
   }
 
-  function insertBulkWaypoint(row, lat, lon, name, desc) {
+  function insertBulkWaypoint(row, lat, lon, name, desc, street = '', autoPlace = false) {
     if (!validCoordinates(lat, lon)) throw new Error('Invalid coordinates returned');
     const index = bulkRows.indexOf(row);
     let position = -1;
@@ -866,7 +900,7 @@
     if (position === -1) position = Math.min(bulkAnchor, waypoints.length);
     row.id = crypto.randomUUID();
     row.error = '';
-    waypoints.splice(position, 0, { id: row.id, name: row.name || name || row.query, lat, lon, desc: row.note || desc || '' });
+    waypoints.splice(position, 0, { id: row.id, name: row.name || name || row.query, lat, lon, desc: row.note || desc || '', instruction: row.note, street: street || row.query.split(',')[0], autoPlace });
   }
 
   function showBulkErrors() {
@@ -928,7 +962,7 @@
           const results = await geocodeAddress(row.query);
           if (!Array.isArray(results) || !results.length) throw new Error('No matching address. Check spelling or locality.');
           const top = results[0];
-          insertBulkWaypoint(row, Number(top.lat), Number(top.lon), formatPlaceName(top, row.query), top.display_name);
+          insertBulkWaypoint(row, Number(top.lat), Number(top.lon), formatPlaceName(top, row.query), top.display_name, top.address?.road || top.name || row.query.split(',')[0], true);
           refreshAll(true, true);
         } catch (err) {
           row.error = err.message || 'Unknown lookup error';
@@ -945,7 +979,7 @@
       setBulkBusy(false);
       updateBulkSummary();
       showBulkErrors();
-      refreshAll(true);
+      refreshAll(true, false, document.getElementById('autoSmart').checked);
     }
   }
 
@@ -1074,41 +1108,240 @@
     });
   }
 
-  async function updateRouting(revision, fit) {
-    const controller = new AbortController();
-    routingController = controller;
-    const coordsParam = waypoints.map(w => w.lon.toFixed(6) + ',' + w.lat.toFixed(6)).join(';');
-    const url = 'https://router.project-osrm.org/route/v1/driving/' + coordsParam + '?overview=full&geometries=geojson';
-    try {
-      const data = await fetchJson(url, {}, 12000, controller);
-      if (revision !== routingRevision) return;
-      const route = data.routes && data.routes[0];
-      if (data.code !== 'Ok' || !route || !route.geometry || !Array.isArray(route.geometry.coordinates) ||
-          !route.geometry.coordinates.length || !Number.isFinite(route.distance) || !Number.isFinite(route.duration)) {
-        throw new Error('No road route found');
+  // Conservative interpretation: verify only what OSRM actually reports.
+  function normalRoad(name) {
+    return String(name || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function streetMatches(name, street) {
+    const target = normalRoad(street);
+    return !!target && String(name || '').split(';').some(n => normalRoad(n) === target);
+  }
+
+  function parseInstruction(note) {
+    const t = String(note || '').toLowerCase();
+    const sides = [...t.matchAll(/\b(left|right)\b/g)].map(m => m[1]);
+    const side = new Set(sides).size === 1 ? sides[0] : '';
+    const exit = t.match(/\b(\d+)(?:st|nd|rd|th)?\s+exit\b|\bexit\s+(\d+)\b|\b(first|second|third|fourth|fifth|sixth)\s+exit\b/);
+    const ordinal = {first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
+    const exitNo = exit ? Number(exit[1] || exit[2] || ordinal[exit[3]]) : null;
+    const roundabout = /\broundabout\b/.test(t) || exitNo !== null;
+    const numberedRoad = /\b(?:\d+(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth|next)\s+(?:road|turn|turning|junction)\b/.test(t);
+    const lights = /\b(?:traffic lights|traffic signals|at the lights|at lights)\b/.test(t);
+    const endRoad = /\bend of (?:the )?road\b/.test(t);
+    const straight = !side && /\b(?:straight(?: ahead)?|continue ahead)\b/.test(t);
+    const continuity = /\b(?:road becomes|continue road|road changes)\b/.test(t);
+    const complex = new Set(sides).size > 1 || /\b(?:then|followed by)\b/.test(t);
+    return {side, exitNo, roundabout, numberedRoad, lights, endRoad, straight, continuity, complex,
+      recognized: !!(side || roundabout || numberedRoad || lights || endRoad || straight || continuity || complex)};
+  }
+
+  function stepEntries(leg, street) {
+    const steps = Array.isArray(leg?.steps) ? leg.steps : [];
+    return steps.map((step, index) => ({step,index,steps})).filter(({step,index}) => {
+      const type = step.maneuver?.type || '';
+      if (type === 'depart' || type === 'arrive' || !streetMatches(step.name, street)) return false;
+      // Continuations along an already-named road are not a new entry.
+      return !streetMatches(steps[index-1]?.name, street) || /roundabout|rotary/.test(type);
+    });
+  }
+
+  function assessEntry(entry, instruction) {
+    const {step,index,steps} = entry;
+    const m = step.maneuver || {};
+    const modifier = String(m.modifier || '');
+    const circle = /roundabout|rotary/.test(m.type || '') ||
+      /roundabout|rotary/.test(steps[index-1]?.maneuver?.type || '');
+    const exit = m.exit ?? (/roundabout|rotary/.test(steps[index-1]?.maneuver?.type || '') ?
+      steps[index-1].maneuver.exit : null);
+    if (instruction.complex) return {state:'uncertain', text:'Multiple manoeuvres in one instruction; review manually'};
+    if (instruction.exitNo !== null && exit != null && Number(exit) !== instruction.exitNo)
+      return {state:'conflict',text:'Mapped roundabout exit '+exit+'; requested '+instruction.exitNo};
+    if (instruction.side && !instruction.roundabout && /left|right/.test(modifier) && !modifier.includes(instruction.side))
+      return {state:'conflict',text:'Mapped '+modifier+'; requested '+instruction.side};
+    if (instruction.side && !instruction.roundabout && /^(straight|uturn)$/.test(modifier))
+      return {state:'conflict',text:'Mapped '+modifier+'; requested '+instruction.side};
+    if (instruction.straight && /left|right|uturn/.test(modifier))
+      return {state:'conflict',text:'Mapped '+modifier+'; requested straight ahead'};
+    const unknown = [];
+    if (instruction.numberedRoad) unknown.push('side-road count');
+    if (instruction.lights) unknown.push('traffic lights');
+    if (instruction.continuity) unknown.push('road-name continuity');
+    if (instruction.endRoad && m.type !== 'end of road') unknown.push('end-of-road junction');
+    if (instruction.roundabout && !circle && exit == null) unknown.push('roundabout');
+    if (instruction.exitNo !== null && exit == null) unknown.push('exit number');
+    if (instruction.side && (instruction.roundabout || !modifier.includes(instruction.side))) unknown.push('turn direction');
+    if (instruction.straight && modifier !== 'straight') unknown.push('straight ahead');
+    if (unknown.length) return {state:'uncertain',text:'Review: '+unknown.join(', ')+' not verified'+(modifier ? ' (mapped '+modifier+')' : '')};
+    return {state:'matched',text:'Mapped '+(exit != null ? 'exit '+exit : modifier || m.type || 'junction')};
+  }
+
+  function routeChecks(route, points, direction) {
+    const checks = points.map(() => ({state:'none',text:''}));
+    for (let i=0;i<points.length;i++) {
+      const note = points[i].instruction || '';
+      const instruction = parseInstruction(note);
+      if (!note.trim()) continue;
+      if (!instruction.recognized) { checks[i]={state:'uncertain',text:'Instruction not recognised'}; continue; }
+      const target = direction === 'leave' ? i+1 : i;
+      if (target < 1 || target >= points.length || !points[target].street) {
+        checks[i]={state:'uncertain',text:'No named destination or preceding leg for this instruction'};continue;
       }
-      const geometry = route.geometry.coordinates.map(c => [c[1], c[0]]);
-      if (!geometry.every(c => validCoordinates(c[0], c[1]))) throw new Error('Invalid route geometry');
-      routedGeometry = geometry;
-      routedDistanceMeters = route.distance;
-      routedDurationSeconds = route.duration;
-      setRouteState('road', 'Snapped to driving roads');
-    } catch (err) {
-      if (revision !== routingRevision) return;
-      setRouteState('failed', 'Road routing unavailable: ' + err.message + '. Dashed line is not a road route.');
+      const entries = stepEntries(route.legs?.[target-1], points[target].street);
+      if (entries.length !== 1) {
+        checks[i]={state:'uncertain',text:entries.length ? 'Multiple mapped entries to this street' : 'No identifiable turn into this named street'};
+        continue;
+      }
+      checks[i] = assessEntry(entries[0],instruction);
+    }
+    return checks;
+  }
+
+  function countUTurns(route) {
+    return (route.legs || []).flatMap(l=>l.steps || []).filter(s=>s.maneuver?.modifier==='uturn').length;
+  }
+  function countState(checks,state) { return checks.filter(c=>c.state===state).length; }
+  function checkRank(state) { return ({conflict:0,uncertain:1,matched:2,none:2})[state] ?? 0; }
+  function noRegression(base,candidate) {
+    return base.every((c,i)=>checkRank(candidate[i]?.state)>=checkRank(c.state));
+  }
+  function chooseRoute(routes, points, direction, mode) {
+    const options = routes.map(route=>({route,checks:routeChecks(route,points,direction),uturns:countUTurns(route)}));
+    if (mode==='fastest') return options[0];
+    const base=options[0];
+    const safe=options.filter(o=>noRegression(base.checks,o.checks) && o.uturns<=base.uturns);
+    safe.sort((a,b)=>(mode==='instruction' ? countState(b.checks,'matched')-countState(a.checks,'matched') : 0) ||
+      a.route.distance-b.route.distance || a.route.duration-b.route.duration);
+    return safe[0] || base;
+  }
+
+  function pointAfterEntry(step, metres=22) {
+    const coords=step.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length<2) return null;
+    let remaining=metres, travelled=0;
+    for(let i=1;i<coords.length;i++) {
+      const a=[coords[i-1][1],coords[i-1][0]], b=[coords[i][1],coords[i][0]];
+      if (!validCoordinates(...a)||!validCoordinates(...b)) return null;
+      const d=map.distance(a,b);
+      if(d>0 && remaining<=d) {
+        const t=remaining/d;
+        return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+      }
+      travelled+=d;remaining-=d;
+    }
+    // A very short segment may put a pin at the next junction; do not move it.
+    return null;
+  }
+
+  function proposePlacement(route, points, checks, direction) {
+    const proposed=points.map(w=>({...w}));
+    const moved=[];
+    for(let i=1;i<points.length-1;i++) {
+      const w=points[i];
+      if(!w.autoPlace || !w.street || streetMatches(points[i-1].street,w.street) ||
+        streetMatches(points[i+1].street,w.street)) continue;
+      const check=checks[direction==='leave'?i-1:i];
+      if(check?.state==='conflict') continue;
+      const entries=stepEntries(route.legs?.[i-1],w.street);
+      if(entries.length!==1) continue;
+      const step=entries[0].step;
+      const location=pointAfterEntry(step);
+      if(!location) continue;
+      // Candidate must be on the route's named street, away from adjacent pins.
+      if(map.distance([w.lat,w.lon],location)<15 ||
+         map.distance([proposed[i-1].lat,proposed[i-1].lon],location)<18 ||
+         map.distance([points[i+1].lat,points[i+1].lon],location)<18) continue;
+      proposed[i]={...w,lat:location[0],lon:location[1]};
+      moved.push(i);
+    }
+    return {points:proposed,moved};
+  }
+
+  function endsOnStreet(route, index, street) {
+    const steps=route.legs?.[index-1]?.steps || [];
+    const last=steps.slice().reverse().find(s=>s.maneuver?.type!=='arrive' && s.distance>0);
+    return !!last && streetMatches(last.name,street);
+  }
+
+  async function requestRoutes(points,mode,controller) {
+    const coords=points.map(w=>w.lon.toFixed(6)+','+w.lat.toFixed(6)).join(';');
+    const url='https://router.project-osrm.org/route/v1/driving/'+coords+
+      '?overview=full&geometries=geojson&steps=true&continue_straight=true'+(mode!=='fastest'?'&alternatives=true':'');
+    const data=await fetchJson(url,{},12000,controller);
+    const routes=(data.routes||[]).filter(r=>Array.isArray(r.geometry?.coordinates) && r.geometry.coordinates.length &&
+      r.geometry.coordinates.every(c=>validCoordinates(c[1],c[0])) && Number.isFinite(r.distance) && Number.isFinite(r.duration));
+    if(data.code!=='Ok'||!routes.length)throw new Error('No valid road route found');
+    return routes;
+  }
+
+  async function updateRouting(revision, fit, optimise=false) {
+    const controller=new AbortController();
+    routingController=controller;
+    const mode=document.getElementById('routingMode').value;
+    const direction=document.getElementById('noteDirection').value;
+    const summary=document.getElementById('smartSummary');
+    const original=waypoints.map(w=>({...w}));
+    let selected;
+    try {
+      selected=chooseRoute(await requestRoutes(original,mode,controller),original,direction,mode);
+      if(revision!==routingRevision)return;
+      let message='Road route ready. Instructions checked against mapped manoeuvres.';
+      if(optimise && mode!=='fastest') {
+        const proposal=proposePlacement(selected.route,original,selected.checks,direction);
+        if(proposal.moved.length) {
+          summary.textContent='Testing '+proposal.moved.length+' junction-adjacent pin positions…';
+          // One extra trial per optimisation, not a request per waypoint.
+          await new Promise(resolve=>setTimeout(resolve,1100));
+          if(revision!==routingRevision)return;
+          try {
+            const trialController=new AbortController();
+            routingController=trialController;
+            const candidate=chooseRoute(await requestRoutes(proposal.points,mode,trialController),proposal.points,direction,mode);
+            if(revision!==routingRevision)return;
+            const betterMatches=countState(candidate.checks,'matched')>countState(selected.checks,'matched');
+            const shorter=candidate.route.distance<selected.route.distance-5;
+            const improved=mode==='instruction' ? (shorter || (betterMatches && candidate.route.distance<=selected.route.distance*1.2)) : shorter;
+            const safe=noRegression(selected.checks,candidate.checks) && candidate.uturns<=selected.uturns &&
+              proposal.moved.every(i=>endsOnStreet(candidate.route,i,proposal.points[i].street));
+            if(improved && safe) {
+              const saved=selected.route.distance-candidate.route.distance;
+              smartUndo=proposal.moved.map(i=>({id:original[i].id,lat:original[i].lat,lon:original[i].lon,
+                newLat:proposal.points[i].lat,newLon:proposal.points[i].lon}));
+              proposal.moved.forEach(i=>{waypoints[i].lat=proposal.points[i].lat;waypoints[i].lon=proposal.points[i].lon;smartMovedIds.add(waypoints[i].id)});
+              selected=candidate;
+              message='Adjusted '+proposal.moved.length+' pins; '+(saved>=0?Math.round(saved)+' m shorter':Math.round(-saved)+' m longer for better instruction match')+'.';
+            } else message='Tested '+proposal.moved.length+' pin changes; kept original positions because the trial did not improve the route safely.';
+          } catch(err) {
+            if(revision!==routingRevision)return;
+            message='Smart trial unavailable; original road route kept. '+err.message;
+          }
+        } else message='No suitable junction-adjacent pin changes found. Review uncertain or conflicting instructions.';
+      }
+      if(revision!==routingRevision)return;
+      instructionChecks=selected.checks;
+      routedGeometry=selected.route.geometry.coordinates.map(c=>[c[1],c[0]]);
+      routedDistanceMeters=selected.route.distance;
+      routedDurationSeconds=selected.route.duration;
+      setRouteState('road','Snapped to driving roads');
+      summary.textContent=message+' '+countState(instructionChecks,'matched')+' matched, '+countState(instructionChecks,'conflict')+' conflicts, '+countState(instructionChecks,'uncertain')+' to review.';
+    } catch(err) {
+      if(revision!==routingRevision)return;
+      setRouteState('failed','Road routing unavailable: '+err.message+'. Dashed line is not a road route.');
+      summary.textContent='No road route available to check instructions.';
     } finally {
-      if (revision === routingRevision) {
-        routingController = null;
-        routeLineLayer.setLatLngs(routedGeometry);
-        if (fit && routeState === 'road') map.fitBounds(L.latLngBounds(routedGeometry), { padding: [36,36], maxZoom: 15 });
-        renderRouteStats();
+      if(revision===routingRevision) {
+        routingController=null;
+        renderMap(fit);
+        renderWaypointList();
         renderGpxPreview();
+        document.getElementById('btnUndoSmart').disabled=!smartUndo.length;
       }
     }
   }
 
   function invalidateRouting() {
     routingRevision++;
+    instructionChecks = [];
     if (routingController) routingController.abort();
     routingController = null;
     routedGeometry = waypoints.map(w => [w.lat, w.lon]);
@@ -1143,6 +1376,8 @@
         const pos = e.target.getLatLng();
         wp.lat = pos.lat;
         wp.lon = pos.lng;
+        wp.autoPlace = false;
+        smartMovedIds.delete(wp.id);
         await refreshAll(false);
       });
       markersLayer.addLayer(marker);
@@ -1193,6 +1428,30 @@
         </div>
       `;
 
+      const body = item.querySelector('.wp-body');
+      const note = document.createElement('input');
+      note.type='text';note.className='wp-note';note.placeholder='Turn instruction (optional)';
+      note.value=wp.instruction || '';
+      note.setAttribute('aria-label','Turn instruction');
+      note.addEventListener('change',()=>{wp.instruction=note.value.trim();wp.desc=wp.instruction;refreshAll(false);});
+      body.appendChild(note);
+      const check=instructionChecks[idx];
+      if(check && check.state!=='none') {
+        const status=document.createElement('div');
+        status.className='wp-check '+check.state;
+        status.textContent=({matched:'Matched: ',conflict:'Conflict: ',uncertain:'Unverified: '})[check.state]+check.text;
+        body.appendChild(status);
+      } else if(wp.instruction && routeState!=='road') {
+        const status=document.createElement('div');status.className='wp-check uncertain';status.textContent='Instruction not yet verified';body.appendChild(status);
+      }
+      if(wp.street) {
+        const lock=document.createElement('label');lock.className='wp-lock';
+        const box=document.createElement('input');box.type='checkbox';box.checked=!wp.autoPlace;
+        box.disabled=idx===0 || idx===waypoints.length-1;
+        box.addEventListener('change',()=>{wp.autoPlace=!box.checked;if(box.checked)smartMovedIds.delete(wp.id);});
+        lock.append(box,document.createTextNode(box.disabled?'Start/finish fixed':(smartMovedIds.has(wp.id)?'Optimised · lock position':'Lock position')));
+        body.appendChild(lock);
+      }
       if (bulkBusy) item.querySelectorAll('button, input').forEach(el => el.disabled = true);
       const titleInput = item.querySelector('.wp-title-input');
       titleInput.addEventListener('change', () => {
@@ -1278,7 +1537,7 @@
     document.getElementById('gpxPreview').textContent = buildGpxXml();
   }
 
-  function refreshAll(fit = false, deferRouting = false) {
+  function refreshAll(fit = false, deferRouting = false, optimise = false) {
     const revision = invalidateRouting();
     const snap = document.getElementById('snapToRoads').checked;
     if (bulkBusy || deferRouting) setRouteState('importing', 'Locating streets… road routing will follow');
@@ -1288,7 +1547,7 @@
     renderMap(fit);
     renderWaypointList();
     renderGpxPreview();
-    if (routeState === 'pending') return updateRouting(revision, fit);
+    if (routeState === 'pending') return updateRouting(revision, fit, optimise);
   }
 
   function canExport() {
@@ -1299,6 +1558,7 @@
         'No road track is available. Retry routing, untick Include full road track, or explicitly switch off Snap route to driving roads for a straight-line track.');
       return false;
     }
+    if (instructionChecks.some(c=>c.state==='conflict') && !confirm('Some mapped turns conflict with your instructions. Export anyway?')) return false;
     return !bulkRows.some(r => !r.id) || confirm('Some stops are unresolved. Export an incomplete route anyway?');
   }
 
@@ -1309,12 +1569,33 @@
   });
 
   document.getElementById('snapToRoads').addEventListener('change', () => refreshAll(false));
+  ['routingMode','noteDirection'].forEach(id=>document.getElementById(id).addEventListener('change',()=>{if(!bulkBusy)refreshAll(false);}));
+  document.getElementById('btnSmart').addEventListener('click',()=>{
+    if(bulkBusy)return;
+    if(waypoints.length<3)return alert('Add at least three waypoints; start and finish are fixed.');
+    if(document.getElementById('routingMode').value==='fastest') document.getElementById('routingMode').value='instruction';
+    document.getElementById('snapToRoads').checked=true;
+    refreshAll(true,false,true);
+  });
+  document.getElementById('btnUndoSmart').addEventListener('click',()=>{
+    if(bulkBusy)return;
+    smartUndo.forEach(old=>{
+      const w=waypoints.find(w=>w.id===old.id);
+      if(w && w.autoPlace && w.lat===old.newLat && w.lon===old.newLon) {
+        w.lat=old.lat;w.lon=old.lon;smartMovedIds.delete(w.id);
+      }
+    });
+    smartUndo=[];
+    document.getElementById('btnUndoSmart').disabled=true;
+    refreshAll(true);
+  });
   document.getElementById('btnRetryRouting').addEventListener('click', () => { if (!bulkBusy) refreshAll(false); });
   document.getElementById('btnFitBounds').addEventListener('click', () => renderMap(true));
 
   document.getElementById('btnClearAll').addEventListener('click', () => {
     if (!waypoints.length || confirm('Clear all waypoints?')) {
       waypoints = [];
+      smartUndo=[];smartMovedIds.clear();document.getElementById('btnUndoSmart').disabled=true;
       resetBulkState();
       refreshAll(false);
     }
@@ -1323,6 +1604,7 @@
   document.getElementById('btnLoadSample').addEventListener('click', () => {
     if (bulkBusy) return;
     resetBulkState();
+    smartUndo=[];smartMovedIds.clear();document.getElementById('btnUndoSmart').disabled=true;
     document.getElementById('routeName').value = 'Slough Local Loop';
     waypoints = [
       { id: crypto.randomUUID(), name: 'Waterside Drive, Slough', lat: 51.5067, lon: -0.6085, desc: 'Start point' },
