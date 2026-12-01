@@ -476,6 +476,44 @@
     .structured-preview th:nth-child(2) {width:43%;}
     .structured-error {color:var(--danger);}
     .structured-warning {color:#92400e;}
+        /* Map-first workspace; the editor remains accessible on small screens. */
+    #workspace {grid-template-columns:minmax(260px, 330px) minmax(0,1fr);align-items:start;}
+    #reviewWorkspace {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;}
+    #reviewWorkspace > .card {margin-bottom:0;}
+    #map {height:clamp(380px,65dvh,1000px);}
+    #wpList {max-height:clamp(400px,65dvh,1000px);}
+    .review-tools {display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+    .review-filters {margin-bottom:8px;}
+    .review-filters label {margin:0;}
+    .review-filters select {flex:1;min-width:100px;width:auto;}
+    .review-summary {font-size:.78rem;color:var(--muted);margin-bottom:10px;}
+    .wp-item {padding:10px;gap:8px;}
+    .wp-item.is-selected {outline:2px solid var(--primary);outline-offset:-2px;}
+    .wp-item .wp-actions {flex-wrap:wrap;justify-content:flex-end;max-width:98px;}
+    .wp-meta {font-size:.79rem;}
+    .wp-check {font-size:.8rem;}
+    .wp-note {font-size:.85rem !important;}
+    .wp-num {border:0;cursor:pointer;padding:0;}
+    .pin-marker.conflict {background:#b91c1c;}
+    .pin-marker.uncertain {background:#a16207;}
+    .pin-marker.matched {background:#047857;}
+    .pin-marker.selected {box-shadow:0 0 0 4px #93c5fd;}
+    #workspace.expanded {grid-template-columns:minmax(0,1fr);}
+    #workspace.expanded #inputSidebar {display:none;}
+    @media(min-width:1450px) {
+      #reviewWorkspace {grid-template-columns:minmax(0,1.35fr) minmax(340px,1fr);}
+      #reviewWorkspace #map {height:clamp(420px,78dvh,1100px);}
+      #reviewWorkspace #wpList {max-height:clamp(350px,62dvh,930px);}
+    }
+    @media(min-width:900px) {
+      #workspace.expanded #reviewWorkspace {grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);}
+      #workspace.expanded #map {height:clamp(420px,78dvh,1100px);}
+    }
+    @media(max-width:850px) {
+      #workspace {grid-template-columns:minmax(0,1fr);}
+      #map {height:clamp(300px,55dvh,650px);}
+      #wpList {max-height:clamp(400px,70dvh,900px);}
+    }
     </style>
 </head>
 <body>
@@ -483,7 +521,7 @@
 <header>
   <h1>
     <span>GPX Route &amp; Waypoint Creator</span>
-    <span class="badge">GPX 1.1 · v1.7 beta</span>
+    <span class="badge">GPX 1.1 · v1.8 beta</span>
   </h1>
   <div class="header-actions">
     <button class="btn btn-sm" id="btnLoadSample" type="button">Load Sample Route</button>
@@ -493,9 +531,9 @@
   </div>
 </header>
 
-<main>
-  <!-- Left Column: Input & Settings -->
-  <div>
+<main id="workspace">
+  <!-- Input & settings -->
+  <div id="inputSidebar">
     <div class="card">
       <h2>Add Waypoints</h2>
       <div class="tabs">
@@ -509,9 +547,9 @@
       <div id="tab-structured" class="tab-panel active">
         <div class="field">
           <label for="structuredInput">Paste independent-driving section from Copilot</label>
-          <textarea id="structuredInput" placeholder="Road A | Road A, Town | T/L left | START_ID&#10;Road B | Road B, Town | R/A 2nd exit |&#10;Road C | Road C, Town | | END_ID"></textarea>
+          <textarea id="structuredInput" placeholder="AREA: Example Town&#10;ROAD_COUNT: 3&#10;Road A &gt; LEFT (traffic lights) &gt; Road B&#10;Road B &gt; RIGHT &gt; Road C"></textarea>
         </div>
-        <p class="structured-help">Four fields: <code>Road | Search address | Direction | Marker</code>. Directions describe leaving the current road. The final direction is excluded. Only import routes authorised for external processing.</p>
+        <p class="structured-help">Paste <code>Current road &gt; Direction &gt; Next road</code> with AREA and ROAD_COUNT headers. First and last roads define ID boundaries. The previous four-field format still works. Only import routes authorised for external processing.</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="btn" id="btnPreviewStructured">Validate &amp; preview</button>
           <button type="button" class="btn btn-primary" id="btnImportStructured">Import ID route</button>
@@ -618,8 +656,8 @@
       <div class="field">
         <label for="noteDirection">Instructions describe</label>
         <select id="noteDirection">
-          <option value="enter" selected>Entering the named street</option>
-          <option value="leave">Leaving the named street for the next one</option>
+          <option value="enter">Entering the named street</option>
+          <option value="leave" selected>Leaving the named street for the next one</option>
         </select>
       </div>
       <label class="checkbox-row"><input type="checkbox" id="autoSmart" checked /> Automatically optimise imported street pins</label>
@@ -631,11 +669,11 @@
       <label class="checkbox-row"><input type="checkbox" id="resolveEndpoints" checked /> Allow conflict resolver to test unlocked start/end pins (verify exact ID boundaries)</label>
       <div id="smartSummary" role="status" style="font-size:0.78rem;color:var(--muted);margin-bottom:10px">Smart placement keeps endpoints fixed. Resolve turn conflicts can test unlocked endpoints. Shorter means best of tested candidates, not a guaranteed shortest route.</div>
       <label class="checkbox-row">
-        <input type="checkbox" id="includeWpt" checked />
+        <input type="checkbox" id="includeWpt" />
         Include standalone <code>&lt;wpt&gt;</code> waypoint pins
       </label>
       <label class="checkbox-row">
-        <input type="checkbox" id="includeRte" checked />
+        <input type="checkbox" id="includeRte" />
         Include <code>&lt;rte&gt;</code> route turn points
       </label>
       <label class="checkbox-row">
@@ -645,17 +683,17 @@
     </div>
   </div>
 
-  <!-- Right Column: Map, Waypoint List & GPX XML -->
-  <div>
-    <div class="card">
+  <!-- Map and route review -->
+  <div id="reviewWorkspace">
+    <div class="card" id="mapCard">
       <div class="map-toolbar">
         <span><strong>Interactive Map:</strong> Click anywhere on the map to add &amp; reverse-geocode a stop. Drag pins to adjust.</span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-sm" id="btnRetryRouting" type="button">Retry road routing</button><button class="btn btn-sm" id="btnFitBounds" type="button">Fit Route to Map</button></div>
+        <div class="review-tools"><button class="btn btn-sm" id="btnRetryRouting" type="button">Retry routing</button><button class="btn btn-sm" id="btnFitBounds" type="button">Fit route</button><button class="btn btn-sm" id="btnFocusWorkspace" type="button" aria-pressed="false">Expand workspace</button></div>
       </div>
       <div id="map"></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="waypointCard">
       <h2>
         <span>Route Waypoints (<span id="wpCount">0</span>)</span>
         <span id="routingStatus" style="font-size: 0.76rem; font-weight: 500; color: var(--muted);"></span>
@@ -665,18 +703,13 @@
         <div>Distance: <strong id="statDist">0.00 km (0.00 mi)</strong></div>
         <div>Est. Drive Time: <strong id="statTime">0 min</strong></div>
       </div>
+      <div class="review-tools review-filters"><label for="wpFilter">Show</label><select id="wpFilter"><option value="all">All waypoints</option><option value="review">Needs review</option><option value="conflict">Conflicts only</option></select><button type="button" class="btn btn-sm" id="btnReviewResolve">Resolve conflicts</button></div>
+      <div id="reviewSummary" class="review-summary" role="status"></div>
       <div id="wpList" class="wp-list">
         <div class="empty-state">No waypoints yet. Search for a street and town, paste a list, or click the map.</div>
       </div>
     </div>
 
-    <div class="card">
-      <h2>
-        <span>GPX 1.1 XML Preview</span>
-        <span style="font-size: 0.75rem; color: var(--muted); font-weight: 400;">Live output</span>
-      </h2>
-      <div id="gpxPreview" class="gpx-preview"></div>
-    </div>
   </div>
 </main>
 
@@ -696,6 +729,8 @@
   let bulkAnchor = 0;
   let bulkBusy = false;
   let manualRow = null;
+  let selectedWaypointId = null;
+  const waypointMarkers = new Map();
   let structuredActive = false;
   let instructionChecks = [];
   let smartUndo = [];
@@ -977,12 +1012,50 @@
       .replace(/\bT\s*\/\s*L\b/gi,'traffic lights')
       .replace(/\bR\s*\/\s*A\b/gi,'roundabout')
       .replace(/\bE\s*\.?\s*O\s*\.?\s*R\b/gi,'end of road')
-      .replace(/^\s*becomes\b/i,'road becomes next road')
+      .replace(/^\s*(?:becomes|continue)(?=\s*(?:\(|$))/i,'road becomes next road')
       .replace(/\b(\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+(left|right)\b/gi,'$1 road on the $2')
       .replace(/\broundabout\s+ahead\b/gi,'roundabout continue ahead');
   }
 
+  // New transition format, while retaining the original four-field importer.
+  function parseTransitions(raw) {
+    const lines=String(raw||'').split(/\r?\n/).map((l,i)=>({line:l.trim(),number:i+1}))
+      .filter(x=>x.line&&!/^```(?:[\w-]+)?$/.test(x.line));
+    const errors=[],warnings=[],edges=[];
+    let area='',count=null,seenArea=false,seenCount=false;
+    for(const {line,number} of lines) {
+      if(/^AREA\s*:/i.test(line)) {
+        if(seenArea||edges.length)errors.push('Line '+number+': AREA must appear once before transitions.');
+        seenArea=true;area=line.replace(/^AREA\s*:\s*/i,'').trim();continue;
+      }
+      if(/^ROAD_COUNT\s*:/i.test(line)) {
+        if(seenCount||edges.length)errors.push('Line '+number+': ROAD_COUNT must appear once before transitions.');
+        seenCount=true;const n=line.replace(/^ROAD_COUNT\s*:\s*/i,'').trim();
+        count=/^\d+$/.test(n)?Number(n):null;continue;
+      }
+      const parts=line.split(/>|→/).map(x=>x.trim());
+      if(parts.length!==3||parts.some(x=>!x)) {errors.push('Line '+number+': expected Current road > Direction > Next road.');continue;}
+      const [from,note,to]=parts;
+      if(!/^(?:LEFT|RIGHT|AHEAD|CONTINUE|U[- ]?TURN|UNSPECIFIED|ROUNDABOUT\s+EXIT\s+\d+|ROUNDABOUT)(?:\s*\([^()]+\))?$/i.test(note))
+        errors.push('Line '+number+': use LEFT, RIGHT, AHEAD, CONTINUE, U-TURN, ROUNDABOUT EXIT n or UNSPECIFIED, with optional parenthesised detail.');
+      if(/^UNSPECIFIED$/i.test(note))warnings.push('Line '+number+': direction not supplied; verify original sheet.');
+      if(edges.length&&roadKey(edges[edges.length-1].to)!==roadKey(from))
+        errors.push('Line '+number+': broken chain. Previous destination does not match this current road.');
+      edges.push({from,note,to});
+    }
+    if(!area)errors.push('AREA: followed by the test centre town is required.');
+    if(count===null||count<2)errors.push('ROAD_COUNT must be the number of original road entries (at least 2).');
+    if(count!==null&&edges.length+1!==count)errors.push('ROAD_COUNT does not match the transition count plus one.');
+    if(!edges.length)errors.push('At least one transition is required.');
+    if(edges.length+1>20)errors.push('At most 20 road entries for occasional small batches with the public geocoder.');
+    const rows=edges.map((e,i)=>({name:e.from,query:e.from+', '+area,note:e.note,marker:i===0?'START_ID':'',sourceIndex:i,id:null,error:''}));
+    if(edges.length){const name=edges[edges.length-1].to;rows.push({name,query:name+', '+area,note:'',marker:'END_ID',sourceIndex:rows.length,id:null,error:''});}
+    rows.forEach((r,i)=>{if(i&&roadKey(r.name)===roadKey(rows[i-1].name))warnings.push('Road '+(i+1)+': repeated road retained; verify distinct locations.');});
+    return {rows,errors,warnings};
+  }
   function parseStructured(raw) {
+    if(/^\s*(?:AREA|ROAD_COUNT)\s*:/im.test(raw)||String(raw).includes('>')||String(raw).includes('→'))return parseTransitions(raw);
+
     const lines=String(raw || '').split(/\r?\n/).map((l,i)=>({line:l.trim(),number:i+1}))
       .filter(x=>x.line && !/^```(?:\w+)?$/.test(x.line));
     const errors=[],warnings=[];
@@ -1351,6 +1424,8 @@
 
   function resetBulkState() {
     bulkRows = [];
+    selectedWaypointId=null;
+    document.getElementById('wpFilter').value='all';
     structuredActive=false;
     document.getElementById('noteDirection').disabled=false;
     document.getElementById('importResults').hidden=true;
@@ -1454,7 +1529,6 @@
       if (target) {
         target.name = resolvedName;
         renderWaypointList();
-        renderGpxPreview();
       }
     }
   });
@@ -1498,9 +1572,10 @@
     const endRoad = /\bend of (?:the )?road\b/.test(t);
     const straight = !side && /\b(?:straight(?: ahead)?|continue ahead|ahead)\b/.test(t);
     const continuity = /\b(?:road becomes|continue road|road changes)\b/.test(t);
+    const uturn = /\bu[- ]?turn\b/.test(t);
     const complex = new Set(sides).size > 1 || /\b(?:then|followed by)\b/.test(t);
-    return {side, exitNo, roundabout, numberedRoad, lights, lightCount, endRoad, straight, continuity, complex,
-      recognized: !!(side || roundabout || numberedRoad || lights || endRoad || straight || continuity || complex)};
+    return {side, exitNo, roundabout, numberedRoad, lights, lightCount, endRoad, straight, continuity, uturn, complex,
+      recognized: !!(side || roundabout || numberedRoad || lights || endRoad || straight || continuity || uturn || complex)};
   }
 
   function stepEntries(leg, street) {
@@ -1546,6 +1621,7 @@
     }
     if(instruction.exitNo!==null&&circle.exit!=null&&circle.exit!==instruction.exitNo)
       return bad('Mapped roundabout exit '+circle.exit+'; requested '+instruction.exitNo);
+    if(instruction.uturn && modifier && modifier!=='uturn')return bad('Mapped '+modifier+'; requested U-turn');
     if(instruction.side&&/left|right/.test(modifier)&&!modifier.includes(instruction.side))
       return bad('Mapped '+modifier+'; requested '+instruction.side);
     if(instruction.side&&/^(straight|uturn)$/.test(modifier))
@@ -1562,15 +1638,29 @@
     if(instruction.exitNo!==null&&circle.exit==null)unknown.push('exit number');
     if(instruction.side&&!modifier.includes(instruction.side))unknown.push('turn direction');
     if(instruction.straight&&modifier!=='straight')unknown.push('straight ahead');
+    if(instruction.uturn&&modifier!=='uturn')unknown.push('U-turn');
     const coreVerified=(!instruction.roundabout||circle.circle)&&
       (instruction.exitNo===null||circle.exit===instruction.exitNo)&&
       (!instruction.side||modifier.includes(instruction.side))&&
       (!instruction.straight||modifier==='straight')&&
-      !!(instruction.side||instruction.roundabout||instruction.straight);
+      (!instruction.uturn||modifier==='uturn')&&
+      !!(instruction.side||instruction.roundabout||instruction.straight||instruction.uturn);
     if(unknown.length)return {state:'uncertain',coreVerified,text:'Review: '+unknown.join(', ')+' not verified'+(modifier?' (mapped '+modifier+')':'')};
     return {state:'matched',coreVerified:true,text:'Mapped '+(circle.exit!=null?'roundabout exit '+circle.exit:modifier||m.type||'junction')};
   }
 
+  // Verify the actual FROM -> TO transition, not just any arrival on TO.
+  function directTransitionEntries(leg,from,to) {
+    return stepEntries(leg,to).filter(e=>{
+      for(let j=e.index-1;j>=0;j--) {
+        const step=e.steps[j],m=step.maneuver||{};
+        if(streetMatches(step.name,from))return true;
+        if(isCircleType(m.type)||!step.name)continue;
+        return false;
+      }
+      return false;
+    });
+  }
   function routeChecks(route, points, direction) {
     const checks = points.map(() => ({state:'none',text:''}));
     for (let i=0;i<points.length;i++) {
@@ -1588,12 +1678,19 @@
       if (streetMatches(points[target-1].street, points[target].street)) {
         checks[i]={state:'uncertain',text:'Repeated road name; verify distinct junction locations manually'};continue;
       }
-      const entries = stepEntries(route.legs?.[target-1], points[target].street);
+      const leg=route.legs?.[target-1];
+      const allEntries=stepEntries(leg,points[target].street);
+      const direct=points[target-1].street?directTransitionEntries(leg,points[target-1].street,points[target].street):allEntries;
+      const entries=structuredActive?direct:allEntries;
+      if(structuredActive && !entries.length && allEntries.length) {
+        checks[i]={state:'uncertain',coreVerified:false,text:'Destination reached, but direct transition from the preceding named road not verified'};continue;
+      }
       if (entries.length !== 1) {
         checks[i]={state:'uncertain',text:entries.length ? 'Multiple mapped entries to this street' : 'No identifiable turn into this named street'};
         continue;
       }
       checks[i] = assessEntry(entries[0],instruction);
+      if(structuredActive && allEntries.length>1 && checks[i].state==='matched')checks[i]={state:'uncertain',coreVerified:false,text:'Requested turn found, but route re-enters the destination road; review possible detour'};
     }
     return checks;
   }
@@ -1956,7 +2053,6 @@
         routingController=null;
         renderMap(fit);
         renderWaypointList();
-        renderGpxPreview();
         document.getElementById('btnUndoSmart').disabled=!smartUndo.length;
       }
     }
@@ -1984,10 +2080,11 @@
   // Render Map Pins & Polyline
   function renderMap(fit = false) {
     markersLayer.clearLayers();
+    waypointMarkers.clear();
     waypoints.forEach((wp, idx) => {
       const icon = L.divIcon({
         className: 'leaflet-div-icon',
-        html: `<div class="pin-marker">${idx + 1}</div>`,
+        html: `<div class="pin-marker ${instructionChecks[idx]?.state || ''} ${selectedWaypointId===wp.id?'selected':''}">${idx + 1}</div>`,
         iconSize: [26, 26],
         iconAnchor: [13, 13]
       });
@@ -2004,6 +2101,8 @@
         await refreshAll(false);
       });
       markersLayer.addLayer(marker);
+      waypointMarkers.set(wp.id,marker);
+      marker.on('click',()=>selectWaypoint(wp.id,false,true));
     });
 
     routeLineLayer.setLatLngs(routedGeometry);
@@ -2026,9 +2125,28 @@
     document.getElementById('statTime').textContent = approximate ? 'Not available' : mins + ' min';
   }
 
+  function selectWaypoint(id,focusMap=true,scrollList=false) {
+    const wp=waypoints.find(w=>w.id===id);
+    if(!wp)return;
+    selectedWaypointId=id;
+    if(scrollList)document.getElementById('wpFilter').value='all';
+    if(scrollList)renderWaypointList();
+    document.querySelectorAll('#wpList .wp-item').forEach(el=>el.classList.toggle('is-selected',el.dataset.wpId===id));
+    if(scrollList)document.querySelectorAll('#wpList .wp-item').forEach(el=>{if(el.dataset.wpId===id)el.scrollIntoView({block:'nearest'});});
+    if(focusMap) {
+      map.setView([wp.lat,wp.lon],Math.max(map.getZoom(),16));
+      waypointMarkers.get(id)?.openPopup();
+    }
+  }
   function renderWaypointList() {
     const list = document.getElementById('wpList');
     renderRouteStats();
+    const filter=document.getElementById('wpFilter').value;
+    const needsReview=(wp,i)=>instructionChecks[i]?.state==='conflict'||instructionChecks[i]?.state==='uncertain'||(wp.instruction&&routeState!=='road')||!!wp.marker||/provisional|review location|competing/i.test(wp.lookupNote||'');
+    const conflicts=instructionChecks.filter(c=>c.state==='conflict').length;
+    const uncertain=instructionChecks.filter(c=>c.state==='uncertain').length;
+    const matched=instructionChecks.filter(c=>c.state==='matched').length;
+    document.getElementById('reviewSummary').textContent=waypoints.length?matched+' matched · '+conflicts+' conflicts · '+uncertain+' unverified'+(structuredActive?' · '+bulkRows.filter(r=>!r.id).length+' missing roads':''):'';
     if (!waypoints.length) {
       list.innerHTML = '<div class="empty-state">No waypoints yet. Search for a street and town, paste a list, or click the map.</div>';
       return;
@@ -2036,10 +2154,13 @@
 
     list.innerHTML = '';
     waypoints.forEach((wp, idx) => {
+      if(filter==='conflict'&&instructionChecks[idx]?.state!=='conflict')return;
+      if(filter==='review'&&!needsReview(wp,idx))return;
       const item = document.createElement('div');
-      item.className = 'wp-item';
+      item.className = 'wp-item'+(selectedWaypointId===wp.id?' is-selected':'');
+      item.dataset.wpId=wp.id;
       item.innerHTML = `
-        <div class="wp-num">${idx + 1}</div>
+        <button type="button" class="wp-num" title="Locate on map" aria-label="Locate waypoint ${idx + 1} on map">${idx + 1}</button>
         <div class="wp-body">
           <input class="wp-title-input" type="text" value="${escapeAttr(wp.name)}" aria-label="Waypoint name" />
           <div class="wp-meta">${wp.lat.toFixed(5)}, ${wp.lon.toFixed(5)}</div>
@@ -2051,7 +2172,10 @@
         </div>
       `;
 
+      item.querySelector('.wp-num').addEventListener('click',()=>selectWaypoint(wp.id));
       const body = item.querySelector('.wp-body');
+      const target=waypoints[idx+1];
+      if(structuredActive&&target) {const d=document.createElement('div');d.className='wp-meta';d.textContent='Next: '+target.name;body.appendChild(d);}
       const note = document.createElement('input');
       note.type='text';note.className='wp-note';note.placeholder='Turn instruction (optional)';
       note.value=wp.instruction || '';
@@ -2090,7 +2214,6 @@
       titleInput.addEventListener('change', () => {
         wp.name = titleInput.value.trim() || `Stop ${idx + 1}`;
         renderMap(false);
-        renderGpxPreview();
       });
 
       item.querySelector('[data-act="up"]').addEventListener('click', () => {
@@ -2120,6 +2243,7 @@
 
       list.appendChild(item);
     });
+    if(!list.children.length){const empty=document.createElement('div');empty.className='empty-state';empty.textContent='No waypoints match this filter.';list.appendChild(empty);}
   }
 
   // Generate GPX 1.1 XML String
@@ -2166,9 +2290,7 @@
     return xml;
   }
 
-  function renderGpxPreview() {
-    document.getElementById('gpxPreview').textContent = buildGpxXml();
-  }
+  // GPX is generated only when copied or downloaded; no XML preview.
 
   function refreshAll(fit = false, deferRouting = false, optimise = false) {
     const revision = invalidateRouting();
@@ -2179,7 +2301,6 @@
     else setRouteState('pending', 'Calculating road route… pins are ready');
     renderMap(fit);
     renderWaypointList();
-    renderGpxPreview();
     if (routeState === 'pending') {
       document.getElementById('smartSummary').textContent=optimise?'Calculating initial route before testing pin placement…':'Checking mapped manoeuvres…';
       return updateRouting(revision, fit, optimise);
@@ -2203,9 +2324,14 @@
   }
 
   // Controls & Export Listeners
-  ['routeName', 'includeWpt', 'includeRte', 'includeTrk'].forEach(id => {
-    document.getElementById(id).addEventListener('input', renderGpxPreview);
-    document.getElementById(id).addEventListener('change', renderGpxPreview);
+  document.getElementById('wpFilter').addEventListener('change',renderWaypointList);
+  document.getElementById('btnReviewResolve').addEventListener('click',()=>document.getElementById('btnResolveConflicts').click());
+  document.getElementById('btnFocusWorkspace').addEventListener('click',()=>{
+    const workspace=document.getElementById('workspace'),btn=document.getElementById('btnFocusWorkspace');
+    const expanded=workspace.classList.toggle('expanded');
+    btn.textContent=expanded?'Show input & settings':'Expand workspace';
+    btn.setAttribute('aria-pressed',String(expanded));
+    requestAnimationFrame(()=>map.invalidateSize({pan:false}));
   });
 
   document.getElementById('snapToRoads').addEventListener('change', () => refreshAll(false));
@@ -2313,7 +2439,6 @@
     suggestionsBox.style.display='none';
   });
   // Initial render
-  renderGpxPreview();
 </script>
 </body>
 </html>
